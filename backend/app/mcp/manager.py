@@ -88,12 +88,16 @@ class MCPClientManager:
             self._server_names_to_ids[server_name] = server_id
 
             exit_stack = AsyncExitStack()
-            transport_type_str = str(transport_type).lower()
+            transport_type_str = (
+                transport_type.value
+                if isinstance(transport_type, TransportTypeEnum)
+                else str(transport_type).lower()
+            )
 
             try:
                 if transport_type_str == TransportTypeEnum.STDIO.value or transport_type_str == "stdio":
-                    if not command:
-                        raise ValueError("Command is required for stdio transport")
+                    if not command or not command.strip():
+                        raise ValueError("Command cannot be empty")
                     self._validate_command(command)
 
                     # Build environment safely without leaking secrets
@@ -110,8 +114,8 @@ class MCPClientManager:
                     read_stream, write_stream = await exit_stack.enter_async_context(stdio_client(params))
 
                 elif transport_type_str == TransportTypeEnum.STREAMABLE_HTTP.value or transport_type_str == "streamable_http":
-                    if not url:
-                        raise ValueError("URL is required for streamable_http transport")
+                    if not url or not url.strip():
+                        raise ValueError("URL cannot be empty")
                     self._validate_url(url)
 
                     logger.info(f"Connecting to Streamable HTTP MCP server '{server_name}' [id={server_id}] at {url}")
