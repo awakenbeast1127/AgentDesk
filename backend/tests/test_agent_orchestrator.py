@@ -1,6 +1,8 @@
+
 import pytest
 
 from backend.app.agents.orchestrator import AgentOrchestrator
+from backend.app.execution.manager import ExecutionManager
 
 
 class FakeTool:
@@ -23,7 +25,13 @@ class FakeManager:
     def get_all_tools(self):
         return [FakeTool()]
 
-    async def call_tool(self, server_id_or_name, tool_name, arguments):
+    async def call_tool(
+        self,
+        server_id_or_name,
+        tool_name,
+        arguments,
+        timeout=30.0,
+    ):
         self.called.append((server_id_or_name, tool_name, arguments))
         return {
             "is_error": False,
@@ -33,10 +41,27 @@ class FakeManager:
         }
 
 
+class FakeAudit:
+    async def create(self, **kwargs):
+        return "test-execution"
+
+    async def update(self, *args, **kwargs):
+        pass
+
+
+class FakeApprovals:
+    async def request(self, **kwargs):
+        return True
+
+
 class FakeProvider:
     async def generate_with_tools(
-        self, messages, tool_declarations, state=None,
-        function_responses=None, system_instruction=None
+        self,
+        messages,
+        tool_declarations,
+        state=None,
+        function_responses=None,
+        system_instruction=None,
     ):
         if function_responses is None:
             return {
@@ -47,7 +72,9 @@ class FakeProvider:
                 }],
                 "state": ["model-function-call"],
             }
+
         assert function_responses[0]["response"]["ok"] is True
+
         return {
             "text": "450 multiplied by 25 is 11,250.",
             "function_calls": [],
@@ -58,12 +85,26 @@ class FakeProvider:
         yield "No tools available."
 
 
+async def fake_notify(event):
+    pass
+
+
 @pytest.mark.asyncio
 async def test_orchestrator_executes_mcp_tool_and_returns_final_answer():
     manager = FakeManager()
+
+    execution_manager = ExecutionManager(
+        manager,
+        audit=FakeAudit(),
+        approvals=FakeApprovals(),
+    )
+
     orchestrator = AgentOrchestrator(
         provider=FakeProvider(),
         manager=manager,
+        execution_manager=execution_manager,
+        conversation_id="test-conversation",
+        approval_notify=fake_notify,
     )
 
     events = [
@@ -75,8 +116,14 @@ async def test_orchestrator_executes_mcp_tool_and_returns_final_answer():
     assert manager.called == [
         ("server-1", "calculate", {"expression": "450 * 25"})
     ]
+
     assert any(event["type"] == "tool_start" for event in events)
-    assert any(event["type"] == "tool_result" and event["success"] for event in events)
+
+    assert any(
+        event["type"] == "tool_result" and event["success"]
+        for event in events
+    )
+
     assert events[-1] == {
         "type": "token",
         "content": "450 multiplied by 25 is 11,250.",
@@ -93,9 +140,13 @@ async def test_orchestrator_uses_plain_stream_when_no_mcp_tools():
         provider=FakeProvider(),
         manager=EmptyManager(),
     )
+
     events = [
         event async for event in orchestrator.stream_turn(
             [{"role": "user", "content": "Hello"}]
         )
     ]
-    assert events == [{"type": "token", "content": "No tools available."}]
+
+    assert events == [
+        {"type": "token", "content": "No tools available."}
+    ]

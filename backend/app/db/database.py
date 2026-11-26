@@ -45,10 +45,13 @@ CREATE TABLE IF NOT EXISTS tool_executions (
     tool_name TEXT NOT NULL,
     arguments_json TEXT,
     result_json TEXT,
-    status TEXT NOT NULL, -- 'pending_approval' | 'approved' | 'rejected' | 'running' | 'success' | 'error'
+    status TEXT NOT NULL, -- 'pending_approval' | 'approved' | 'rejected' | 'running' | 'success' | 'error' | 'timed_out'
     error_message TEXT,
     duration_ms INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    server_id TEXT,
+    approval_decision TEXT DEFAULT 'not_required',
+    completed_at TIMESTAMP
 );
 """
 
@@ -57,6 +60,28 @@ async def init_db():
     db_path.parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(db_path) as db:
         await db.executescript(SCHEMA_SQL)
+        # Forward-only migration for databases created before Phase 4.
+        cursor = await db.execute("PRAGMA table_info(tool_executions)")
+        columns = {row[1] for row in await cursor.fetchall()}
+        migrations = {
+            "server_id": "ALTER TABLE tool_executions ADD COLUMN server_id TEXT",
+            "approval_decision": "ALTER TABLE tool_executions ADD COLUMN approval_decision TEXT DEFAULT 'not_required'",
+            "completed_at": "ALTER TABLE tool_executions ADD COLUMN completed_at TIMESTAMP",
+        }
+        for column, statement in migrations.items():
+            if column not in columns:
+                await db.execute(statement)
+        # Recover incomplete executions left behind by a previous process crash.
+        await db.execute(
+            "UPDATE tool_executions SET status = 'timed_out', approval_decision = 'expired', "
+            "error_message = 'Application restarted before approval was received.', "
+            "completed_at = CURRENT_TIMESTAMP WHERE status = 'pending_approval'"
+        )
+        await db.execute(
+            "UPDATE tool_executions SET status = 'error', "
+            "error_message = 'Application restarted before execution completed.', "
+            "completed_at = CURRENT_TIMESTAMP WHERE status IN ('approved', 'running')"
+        )
         await db.commit()
     logger.info(f"Database initialized at {db_path}")
 

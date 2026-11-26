@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from ..llm.gemini_provider import GeminiProvider
 from ..mcp.manager import MCPClientManager
 from ..mcp.models import MCPTool
+from ..execution.manager import ExecutionManager
 
 logger = logging.getLogger("agentdesk.agent")
 
@@ -64,6 +65,10 @@ class AgentOrchestrator:
         provider: Optional[GeminiProvider] = None,
         manager: Optional[MCPClientManager] = None,
         max_tool_rounds: int = 5,
+        execution_manager: Optional[ExecutionManager] = None,
+        conversation_id: str = "",
+        approval_notify=None,
+        approval_scope: str = "default",
     ) -> None:
         self.provider = provider or GeminiProvider()
         if manager is None:
@@ -71,6 +76,10 @@ class AgentOrchestrator:
             manager = mcp_manager
         self.manager = manager
         self.max_tool_rounds = max(1, max_tool_rounds)
+        self.execution = execution_manager or ExecutionManager(self.manager)
+        self.conversation_id = conversation_id
+        self.approval_notify = approval_notify
+        self.approval_scope = approval_scope
 
     def _tool_definitions(self, tools: List[MCPTool]):
         declarations = []
@@ -103,7 +112,7 @@ class AgentOrchestrator:
         messages: List[Dict[str, str]],
         system_instruction: Optional[str] = None,
     ) -> AsyncIterator[Dict[str, Any]]:
-        """Yield UI events: token, tool_start, tool_result."""
+        """Yield UI events; every agent tool call passes through approval and audit."""
         tools = self.manager.get_all_tools()
         if not tools:
             async for token in self.provider.stream_text(
@@ -168,24 +177,17 @@ class AgentOrchestrator:
                     "arguments": arguments,
                 }
                 try:
-                    result = await self.manager.call_tool(
-                        server_id_or_name=tool.server_id,
-                        tool_name=tool.name,
+                    if self.approval_notify is None:
+                        raise RuntimeError("Approval channel is unavailable; refusing to execute tool.")
+                    result_payload = await self.execution.execute_agent_tool(
+                        conversation_id=self.conversation_id,
+                        tool=tool,
                         arguments=arguments,
+                        notify=self.approval_notify,
+                        approval_scope=self.approval_scope,
                     )
-                    result_payload = {
-                        "ok": not bool(result.get("is_error")),
-                        "tool_name": tool.name,
-                        "server_name": tool.server_name,
-                        "result": _json_safe(
-                            result.get("structured_content")
-                            if result.get("structured_content") is not None
-                            else result.get("content", result.get("text", ""))
-                        ),
-                        "text": str(result.get("text", ""))[:20000],
-                    }
                 except Exception as exc:
-                    logger.exception("MCP tool execution failed: %s", tool.name)
+                    logger.exception("Controlled MCP tool execution failed: %s", tool.name)
                     result_payload = {
                         "ok": False,
                         "tool_name": tool.name,
@@ -195,13 +197,14 @@ class AgentOrchestrator:
 
                 function_responses.append({
                     "name": function_name,
-                    "response": result_payload,
+                    "response": _json_safe(result_payload),
                 })
                 yield {
                     "type": "tool_result",
                     "tool_name": tool.name,
                     "server_name": tool.server_name,
                     "success": result_payload.get("ok", False),
+                    "execution_id": result_payload.get("execution_id"),
                     "content": result_payload.get("text")
                     or result_payload.get("error")
                     or json.dumps(result_payload.get("result"), ensure_ascii=False),

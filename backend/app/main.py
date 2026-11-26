@@ -12,6 +12,7 @@ from .api.conversations import router as conversations_router
 from .api.settings_api import router as settings_router
 from .api.ws import router as ws_router
 from .api.servers import router as servers_router
+from .activity.routes import router as activity_router
 from .mcp.manager import mcp_manager
 
 logging.basicConfig(
@@ -84,6 +85,7 @@ app.include_router(conversations_router)
 app.include_router(settings_router)
 app.include_router(ws_router)
 app.include_router(servers_router)
+app.include_router(activity_router)
 
 @app.get("/api/health")
 async def health_check():

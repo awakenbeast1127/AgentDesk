@@ -22,6 +22,7 @@ export const App: React.FC = () => {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState<{ execution_id: string; server_id: string; server_name: string; tool_name: string; arguments: Record<string, unknown> } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsData>({
     has_gemini_key: false,
@@ -116,6 +117,8 @@ export const App: React.FC = () => {
           },
         ]);
       },
+      onApprovalRequired: (data) => setPendingApproval(data),
+      onApprovalExpired: (data) => setPendingApproval((current) => current?.execution_id === data.execution_id ? null : current),
     });
 
     return () => {
@@ -236,6 +239,17 @@ export const App: React.FC = () => {
         {currentTab === 'tools' && <ToolsView />}
         {currentTab === 'activity' && <ActivityView />}
       </main>
+
+      {pendingApproval && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-amber-400/30 bg-[#151518] shadow-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3"><div className="rounded-xl bg-amber-400/10 p-2 text-amber-300">⚠</div><div><h2 className="text-base font-semibold text-white">Tool execution approval</h2><p className="text-xs text-zinc-400">AgentDesk will not execute this tool until you approve it.</p></div></div>
+            <div className="rounded-lg bg-black/30 p-3"><div className="text-sm font-semibold text-white">{pendingApproval.tool_name}</div><div className="text-xs text-zinc-400">MCP server: {pendingApproval.server_name}</div></div>
+            <div><div className="text-xs text-zinc-400 mb-2">Arguments to be sent</div><pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-3 text-xs text-zinc-300">{JSON.stringify(pendingApproval.arguments, null, 2)}</pre></div>
+            <div className="flex justify-end gap-3"><button onClick={() => { wsClientRef.current?.respondToApproval(pendingApproval.execution_id, 'reject'); setPendingApproval(null); }} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-200 hover:bg-zinc-800">Reject</button><button onClick={() => { wsClientRef.current?.respondToApproval(pendingApproval.execution_id, 'approve'); setPendingApproval(null); }} className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-black hover:bg-amber-300">Approve & execute</button></div>
+          </div>
+        </div>
+      )}
 
       <SettingsModal
         isOpen={isSettingsOpen}

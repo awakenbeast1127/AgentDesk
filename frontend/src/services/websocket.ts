@@ -3,6 +3,8 @@ export interface WebSocketCallbacks {
   onChunk?: (data: { message_id: string; content: string }) => void;
   onDone?: (data: { message_id: string; content: string }) => void;
   onError?: (data: { message_id?: string; error: string }) => void;
+  onApprovalRequired?: (data: { execution_id: string; server_id: string; server_name: string; tool_name: string; arguments: Record<string, unknown> }) => void;
+  onApprovalExpired?: (data: { execution_id: string }) => void;
   onOpen?: () => void;
   onClose?: () => void;
 }
@@ -44,6 +46,10 @@ export class ChatWebSocketClient {
           this.callbacks.onDone?.(payload);
         } else if (payload.type === 'error') {
           this.callbacks.onError?.(payload);
+        } else if (payload.type === 'approval_required') {
+          this.callbacks.onApprovalRequired?.(payload);
+        } else if (payload.type === 'approval_expired') {
+          this.callbacks.onApprovalExpired?.(payload);
         }
       } catch (err) {
         console.error('Error parsing websocket message:', err);
@@ -75,6 +81,12 @@ export class ChatWebSocketClient {
           this.ws.send(JSON.stringify({ type: 'user_message', content }));
         }
       }, 500);
+    }
+  }
+
+  public respondToApproval(executionId: string, decision: 'approve' | 'reject') {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'approval_response', execution_id: executionId, decision }));
     }
   }
 
