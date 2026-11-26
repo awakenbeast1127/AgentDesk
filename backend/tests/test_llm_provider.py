@@ -21,10 +21,10 @@ async def test_gemini_provider_missing_key_fallback():
     provider = GeminiProvider(api_key="", model="gemini-3.8-flash")
     provider._client = None
     res = await provider.generate_text([{"role": "user", "content": "Hello"}])
-    assert "Gemini API Key Missing" in res
+    assert "Gemini API key is not configured" in res
 
     streamed = []
     async for chunk in provider.stream_text([{"role": "user", "content": "Hello"}]):
         streamed.append(chunk)
     full_text = "".join(streamed)
-    assert "Gemini API Key Missing" in full_text
+    assert "Gemini API key is not configured" in full_text
