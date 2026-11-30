@@ -8,6 +8,7 @@ import aiosqlite
 
 from ..db.database import get_db
 from ..mcp.manager import mcp_manager
+from ..mcp.supervisor import mcp_supervisor
 from ..mcp.models import (
     MCPServerConfig,
     ServerCreateRequest,
@@ -118,17 +119,19 @@ async def connect_server(
     headers = json.loads(row["headers_json"]) if row["headers_json"] else None
 
     try:
-        tools = await mcp_manager.connect_server(
-            server_id=row["id"],
-            server_name=row["name"],
-            transport_type=row["transport_type"],
-            command=row["command"],
-            args=args,
-            url=row["url"],
-            env=env,
-            headers=headers,
-            is_sensitive=bool(row["is_sensitive"])
-        )
+        config = {
+            "server_id": row["id"],
+            "server_name": row["name"],
+            "transport_type": row["transport_type"],
+            "command": row["command"],
+            "args": args,
+            "url": row["url"],
+            "env": env,
+            "headers": headers,
+            "is_sensitive": bool(row["is_sensitive"]),
+        }
+        tools = await mcp_manager.connect_server(**config)
+        mcp_supervisor.track_server(**config)
         return {
             "status": "connected",
             "server_id": server_id,
@@ -143,6 +146,7 @@ async def connect_server(
 @router.post("/servers/{server_id}/disconnect")
 async def disconnect_server(server_id: str):
     """Disconnect an active MCP server."""
+    mcp_supervisor.pause_server(server_id)
     await mcp_manager.disconnect_server(server_id)
     return {"status": "disconnected", "server_id": server_id}
 
@@ -153,6 +157,7 @@ async def delete_server(
         db: aiosqlite.Connection = Depends(get_db)
 ):
     """Disconnect and delete an MCP server configuration."""
+    mcp_supervisor.pause_server(server_id)
     await mcp_manager.disconnect_server(server_id)
     await db.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
     await db.commit()
@@ -173,17 +178,14 @@ async def enable_server(
     await db.execute("UPDATE mcp_servers SET is_enabled = 1 WHERE id = ?", (server_id,))
     await db.commit()
     try:
-        tools = await mcp_manager.connect_server(
-            server_id=row["id"],
-            server_name=row["name"],
-            transport_type=row["transport_type"],
-            command=row["command"],
-            args=json.loads(row["args_json"]) if row["args_json"] else None,
-            url=row["url"],
-            env=json.loads(row["env_json"]) if row["env_json"] else None,
-            headers=json.loads(row["headers_json"]) if row["headers_json"] else None,
-            is_sensitive=bool(row["is_sensitive"]),
-        )
+        config = {"server_id": row["id"], "server_name": row["name"],
+                  "transport_type": row["transport_type"], "command": row["command"],
+                  "args": json.loads(row["args_json"]) if row["args_json"] else None,
+                  "url": row["url"], "env": json.loads(row["env_json"]) if row["env_json"] else None,
+                  "headers": json.loads(row["headers_json"]) if row["headers_json"] else None,
+                  "is_sensitive": bool(row["is_sensitive"])}
+        tools = await mcp_manager.connect_server(**config)
+        mcp_supervisor.track_server(**config)
         return {"status": "connected", "enabled": True, "server_id": server_id,
                 "tool_count": len(tools)}
     except Exception as exc:
@@ -205,6 +207,7 @@ async def disable_server(
 
     await db.execute("UPDATE mcp_servers SET is_enabled = 0 WHERE id = ?", (server_id,))
     await db.commit()
+    mcp_supervisor.pause_server(server_id)
     await mcp_manager.disconnect_server(server_id)
     return {"status": "disconnected", "enabled": False, "server_id": server_id}
 
