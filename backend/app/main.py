@@ -14,6 +14,7 @@ from .api.ws import router as ws_router
 from .api.servers import router as servers_router
 from .activity.routes import router as activity_router
 from .mcp.manager import mcp_manager
+from .mcp.lifecycle import restore_enabled_servers
 
 logging.basicConfig(
     level=logging.INFO if settings.DEBUG else logging.WARNING,
@@ -61,6 +62,8 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing AgentDesk backend...")
     await init_db()
     await seed_default_test_servers()
+    # Each server is restored independently; a failed server never blocks startup.
+    await restore_enabled_servers()
     yield
     logger.info("Cleaning up MCP sessions and shutting down...")
     await mcp_manager.cleanup_all()

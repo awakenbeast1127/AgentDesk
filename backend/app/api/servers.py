@@ -9,9 +9,9 @@ import aiosqlite
 from ..db.database import get_db
 from ..mcp.manager import mcp_manager
 from ..mcp.models import (
-    MCPServerConfig, 
-    ServerCreateRequest, 
-    MCPTool, 
+    MCPServerConfig,
+    ServerCreateRequest,
+    MCPTool,
     ToolExecutionRequest,
     ServerStatusEnum,
     TransportTypeEnum
@@ -19,6 +19,7 @@ from ..mcp.models import (
 
 logger = logging.getLogger("agentdesk.api.servers")
 router = APIRouter(prefix="/api", tags=["mcp_servers"])
+
 
 @router.get("/servers", response_model=List[MCPServerConfig])
 async def list_servers(db: aiosqlite.Connection = Depends(get_db)):
@@ -35,7 +36,7 @@ async def list_servers(db: aiosqlite.Connection = Depends(get_db)):
         tools = mcp_manager.get_server_tools(server_id)
 
         args = json.loads(r["args_json"]) if r["args_json"] else None
-        
+
         servers.append(MCPServerConfig(
             id=server_id,
             name=r["name"],
@@ -52,10 +53,11 @@ async def list_servers(db: aiosqlite.Connection = Depends(get_db)):
         ))
     return servers
 
+
 @router.post("/servers", response_model=MCPServerConfig)
 async def create_server(
-    server_in: ServerCreateRequest,
-    db: aiosqlite.Connection = Depends(get_db)
+        server_in: ServerCreateRequest,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     """Add a new MCP server configuration."""
     server_id = str(uuid.uuid4())
@@ -97,16 +99,19 @@ async def create_server(
         tool_count=0
     )
 
+
 @router.post("/servers/{server_id}/connect")
 async def connect_server(
-    server_id: str,
-    db: aiosqlite.Connection = Depends(get_db)
+        server_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     """Connect to a configured MCP server and dynamically discover its tools."""
     cursor = await db.execute("SELECT * FROM mcp_servers WHERE id = ?", (server_id,))
     row = await cursor.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Server not found")
+    if not bool(row["is_enabled"]):
+        raise HTTPException(status_code=409, detail="Server is disabled. Enable it before connecting.")
 
     args = json.loads(row["args_json"]) if row["args_json"] else None
     env = json.loads(row["env_json"]) if row["env_json"] else None
@@ -134,16 +139,18 @@ async def connect_server(
         logger.error(f"Connect failed for server {server_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to connect server: {str(e)}")
 
+
 @router.post("/servers/{server_id}/disconnect")
 async def disconnect_server(server_id: str):
     """Disconnect an active MCP server."""
     await mcp_manager.disconnect_server(server_id)
     return {"status": "disconnected", "server_id": server_id}
 
+
 @router.delete("/servers/{server_id}")
 async def delete_server(
-    server_id: str,
-    db: aiosqlite.Connection = Depends(get_db)
+        server_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     """Disconnect and delete an MCP server configuration."""
     await mcp_manager.disconnect_server(server_id)
@@ -151,15 +158,67 @@ async def delete_server(
     await db.commit()
     return {"status": "deleted", "server_id": server_id}
 
+
+@router.post("/servers/{server_id}/enable")
+async def enable_server(
+        server_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
+):
+    """Enable a server and immediately attempt to connect it."""
+    cursor = await db.execute("SELECT * FROM mcp_servers WHERE id = ?", (server_id,))
+    row = await cursor.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Server not found")
+
+    await db.execute("UPDATE mcp_servers SET is_enabled = 1 WHERE id = ?", (server_id,))
+    await db.commit()
+    try:
+        tools = await mcp_manager.connect_server(
+            server_id=row["id"],
+            server_name=row["name"],
+            transport_type=row["transport_type"],
+            command=row["command"],
+            args=json.loads(row["args_json"]) if row["args_json"] else None,
+            url=row["url"],
+            env=json.loads(row["env_json"]) if row["env_json"] else None,
+            headers=json.loads(row["headers_json"]) if row["headers_json"] else None,
+            is_sensitive=bool(row["is_sensitive"]),
+        )
+        return {"status": "connected", "enabled": True, "server_id": server_id,
+                "tool_count": len(tools)}
+    except Exception as exc:
+        logger.warning("Enabled server %s could not connect (%s)", server_id, type(exc).__name__)
+        raise HTTPException(status_code=502,
+                            detail="Server is enabled but connection failed. Check its configuration and status.")
+
+
+@router.post("/servers/{server_id}/disable")
+async def disable_server(
+        server_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
+):
+    """Disable a server and close its live connection."""
+    cursor = await db.execute("SELECT id FROM mcp_servers WHERE id = ?", (server_id,))
+    row = await cursor.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Server not found")
+
+    await db.execute("UPDATE mcp_servers SET is_enabled = 0 WHERE id = ?", (server_id,))
+    await db.commit()
+    await mcp_manager.disconnect_server(server_id)
+    return {"status": "disconnected", "enabled": False, "server_id": server_id}
+
+
 @router.get("/tools", response_model=List[MCPTool])
 async def list_tools(q: Optional[str] = Query(None, description="Search query")):
     """List all dynamically discovered tools across all currently connected MCP servers."""
     return mcp_manager.get_all_tools(search=q)
 
+
 @router.post("/tools/execute")
 async def execute_tool(
-    request: ToolExecutionRequest,
-    db: aiosqlite.Connection = Depends(get_db)
+        request: ToolExecutionRequest,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     """
     Directly execute an MCP tool and log the execution history in SQLite.
@@ -171,7 +230,7 @@ async def execute_tool(
 
     exec_id = str(uuid.uuid4())
     start_time = time.time()
-    
+
     try:
         result = await mcp_manager.call_tool(
             server_id_or_name=server_target,
