@@ -135,7 +135,7 @@ class GeminiProvider(BaseLLMProvider):
                         response=item.get("response") or {},
                     )
                 )
-            contents.append(types.Content(role="tool", parts=response_parts))
+            contents.append(types.Content(role="user", parts=response_parts))
 
         declarations = [
             types.FunctionDeclaration(

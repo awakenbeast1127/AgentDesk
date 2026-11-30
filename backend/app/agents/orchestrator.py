@@ -29,20 +29,46 @@ def _safe_function_name(server_id: str, tool_name: str) -> str:
 
 
 def _clean_schema(value: Any) -> Any:
-    """Keep the useful JSON Schema subset accepted by Gemini function tools."""
+    """Normalize MCP JSON Schema for Gemini without dropping property names.
+
+    JSON Schema uses arbitrary keys inside ``properties`` (for example,
+    ``expression``). Those keys are schema field names, not schema keywords,
+    so they must be preserved rather than filtered against the keyword allowlist.
+    """
     allowed = {
         "type", "description", "properties", "required", "items", "enum",
         "format", "nullable", "minimum", "maximum", "minLength",
-        "maxLength", "minItems", "maxItems",
+        "maxLength", "minItems", "maxItems", "default", "title",
     }
     if isinstance(value, list):
         return [_clean_schema(item) for item in value]
     if not isinstance(value, dict):
         return value
-    cleaned = {}
+
+    cleaned: Dict[str, Any] = {}
     for key, item in value.items():
-        if key in allowed:
+        if key == "properties" and isinstance(item, dict):
+            # Preserve every declared argument name and clean its schema.
+            cleaned["properties"] = {
+                str(property_name): _clean_schema(property_schema)
+                for property_name, property_schema in item.items()
+            }
+        elif key in allowed:
             cleaned[key] = _clean_schema(item)
+
+    # Gemini rejects required names that are not declared in properties.
+    properties = cleaned.get("properties", {})
+    if "required" in cleaned:
+        required = cleaned["required"]
+        if isinstance(required, list):
+            cleaned["required"] = [
+                name for name in required if name in properties
+            ]
+            if not cleaned["required"]:
+                cleaned.pop("required")
+        else:
+            cleaned.pop("required")
+
     return cleaned
 
 

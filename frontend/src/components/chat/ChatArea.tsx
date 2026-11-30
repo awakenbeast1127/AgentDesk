@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Bot, User, AlertCircle, Loader2 } from 'lucide-react';
-import type { Message } from '../../types';
+import {
+  Send, Sparkles, Bot, User, AlertCircle, Loader2,
+  CheckCircle2, XCircle, Clock3, ChevronDown, ChevronUp,
+} from 'lucide-react';
+import type { AgentToolEvent, Message } from '../../types';
 
 interface ChatAreaProps {
   messages: Message[];
@@ -9,15 +12,55 @@ interface ChatAreaProps {
   hasGeminiKey: boolean;
   onOpenSettings: () => void;
   modelName: string;
+  systemNotice?: string | null;
 }
 
+const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
+  const [expanded, setExpanded] = useState(false);
+  const isStart = event.type === 'tool_start';
+  const succeeded = event.success === true;
+
+
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border border-[#34343b] bg-[#101014] text-xs">
+      <button
+        type="button"
+        onClick={() => setExpanded((value) => !value)}
+        className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.03]"
+      >
+        {isStart ? <Clock3 className="h-4 w-4 shrink-0 text-amber-400" />
+          : succeeded ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            : <XCircle className="h-4 w-4 shrink-0 text-red-400" />}
+        <span className="font-medium text-zinc-200">{event.tool_name}</span>
+        <span className="text-zinc-500">· {event.server_name || 'MCP server'}</span>
+        <span className={`ml-auto rounded px-2 py-0.5 text-[10px] ${isStart ? 'bg-amber-500/10 text-amber-300' : succeeded ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>
+          {isStart ? 'Requested' : succeeded ? 'Completed' : 'Failed / not executed'}
+        </span>
+        {expanded ? <ChevronUp className="h-3.5 w-3.5 text-zinc-500" /> : <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />}
+      </button>
+      {expanded && (
+        <div className="space-y-2 border-t border-[#27272a] px-3 py-3">
+          {event.arguments && (
+            <div>
+              <div className="mb-1 text-[10px] uppercase tracking-wide text-zinc-500">Arguments</div>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded bg-black/30 p-2 text-[11px] text-zinc-300">{JSON.stringify(event.arguments, null, 2)}</pre>
+            </div>
+          )}
+          {event.content && (
+            <div>
+              <div className="mb-1 text-[10px] uppercase tracking-wide text-zinc-500">Tool response</div>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-black/30 p-2 text-[11px] text-zinc-300">{event.content}</pre>
+            </div>
+          )}
+          {event.execution_id && <div className="break-all text-[10px] text-zinc-600">Execution ID: {event.execution_id}</div>}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const ChatArea: React.FC<ChatAreaProps> = ({
-  messages,
-  onSendMessage,
-  isStreaming,
-  hasGeminiKey,
-  onOpenSettings,
-  modelName,
+  messages, onSendMessage, isStreaming, hasGeminiKey, onOpenSettings, modelName, systemNotice,
 }) => {
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -27,144 +70,72 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
     if (!inputText.trim() || isStreaming) return;
-    onSendMessage(inputText);
+    onSendMessage(inputText.trim());
     setInputText('');
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      handleSubmit(event);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e);
-    }
-  };
-
-  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setInputText(e.target.value);
-    e.target.style.height = 'auto';
-    e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+  const handleInput = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputText(event.target.value);
+    event.target.style.height = 'auto';
+    event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
   };
 
   return (
-    <div className="flex-1 flex flex-col h-screen bg-[#09090b] text-zinc-100">
-      {/* Top Header Bar */}
-      <header className="h-12 border-b border-[#27272a] px-6 flex items-center justify-between bg-[#121215]/50 backdrop-blur">
+    <div className="flex h-screen flex-1 flex-col bg-[#09090b] text-zinc-100">
+      <header className="flex h-12 items-center justify-between border-b border-[#27272a] bg-[#121215]/50 px-6 backdrop-blur">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-zinc-400">Model:</span>
-          <span className="text-xs font-mono font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
-            {modelName}
-          </span>
+          <span className="rounded border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 font-mono text-xs font-medium text-blue-400">{modelName}</span>
         </div>
         {!hasGeminiKey && (
-          <button
-            onClick={onOpenSettings}
-            className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded border border-amber-500/30 transition-colors cursor-pointer"
-          >
-            <AlertCircle className="w-3.5 h-3.5" />
-            Set Gemini API Key
+          <button onClick={onOpenSettings} className="flex cursor-pointer items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-400 hover:bg-amber-500/20">
+            <AlertCircle className="h-3.5 w-3.5" /> Set Gemini API Key
           </button>
         )}
       </header>
 
-      {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="flex-1 space-y-6 overflow-y-auto p-6">
+        {systemNotice && <div className="mx-auto max-w-3xl rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">{systemNotice}</div>}
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center max-w-lg mx-auto select-none">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-xl shadow-blue-500/20 mb-4">
-              <Sparkles className="w-6 h-6 text-white" />
-            </div>
-            <h2 className="text-xl font-semibold text-white tracking-tight mb-2">
-              AgentDesk MCP Agent
-            </h2>
-            <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-              Connect local and remote MCP tools, inspect capabilities, and collaborate with Google Gemini through an interactive agentic interface.
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 w-full text-left">
-              <button
-                onClick={() => onSendMessage('Explain how Model Context Protocol (MCP) works.')}
-                className="p-3 rounded-lg bg-[#18181b] hover:bg-[#202024] border border-[#27272a] text-xs text-zinc-300 transition-colors text-left cursor-pointer"
-              >
-                <div className="font-medium text-zinc-200 mb-1">What is MCP?</div>
-                <div className="text-[11px] text-zinc-500">Learn protocol architecture and clients</div>
-              </button>
-              <button
-                onClick={() => onSendMessage('What MCP servers can I connect to AgentDesk?')}
-                className="p-3 rounded-lg bg-[#18181b] hover:bg-[#202024] border border-[#27272a] text-xs text-zinc-300 transition-colors text-left cursor-pointer"
-              >
-                <div className="font-medium text-zinc-200 mb-1">Explore Integrations</div>
-                <div className="text-[11px] text-zinc-500">Local stdio, Streamable HTTP & Pipedream</div>
-              </button>
+          <div className="mx-auto flex h-full max-w-lg select-none flex-col items-center justify-center text-center">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 shadow-xl shadow-blue-500/20"><Sparkles className="h-6 w-6 text-white" /></div>
+            <h2 className="mb-2 text-xl font-semibold tracking-tight text-white">AgentDesk MCP Agent</h2>
+            <p className="mb-6 text-xs leading-relaxed text-zinc-400">Connect MCP servers, inspect capabilities, and collaborate with Gemini through an interactive agentic interface.</p>
+            <div className="grid w-full grid-cols-2 gap-2.5 text-left">
+              <button onClick={() => onSendMessage('Explain how Model Context Protocol (MCP) works.')} className="cursor-pointer rounded-lg border border-[#27272a] bg-[#18181b] p-3 text-left text-xs text-zinc-300 transition-colors hover:bg-[#202024]"><div className="mb-1 font-medium text-zinc-200">What is MCP?</div><div className="text-[11px] text-zinc-500">Learn protocol architecture and clients</div></button>
+              <button onClick={() => onSendMessage('What MCP servers can I connect to AgentDesk?')} className="cursor-pointer rounded-lg border border-[#27272a] bg-[#18181b] p-3 text-left text-xs text-zinc-300 transition-colors hover:bg-[#202024]"><div className="mb-1 font-medium text-zinc-200">Explore Integrations</div><div className="text-[11px] text-zinc-500">Local stdio and remote MCP connections</div></button>
             </div>
           </div>
-        ) : (
-          messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex gap-3 max-w-3xl mx-auto ${
-                msg.role === 'user' ? 'justify-end' : 'justify-start'
-              }`}
-            >
-              {msg.role !== 'user' && (
-                <div className="w-7 h-7 rounded bg-blue-600/20 border border-blue-500/30 flex items-center justify-center shrink-0 mt-0.5">
-                  <Bot className="w-4 h-4 text-blue-400" />
-                </div>
-              )}
-              <div
-                className={`rounded-xl px-4 py-3 text-xs leading-relaxed max-w-[85%] ${
-                  msg.role === 'user'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-                    : 'bg-[#18181b] border border-[#27272a] text-zinc-200'
-                }`}
-              >
-                <div className="whitespace-pre-wrap break-words font-sans">
-                  {msg.content}
-                </div>
-                {msg.isStreaming && (
-                  <span className="inline-block w-1.5 h-3.5 bg-blue-400 animate-pulse ml-1 align-middle" />
-                )}
-              </div>
-              {msg.role === 'user' && (
-                <div className="w-7 h-7 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0 mt-0.5">
-                  <User className="w-4 h-4 text-zinc-300" />
-                </div>
-              )}
+        ) : messages.map((message) => (
+          <div key={message.id} className={`mx-auto flex max-w-3xl gap-3 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            {message.role !== 'user' && <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded border border-blue-500/30 bg-blue-600/20"><Bot className="h-4 w-4 text-blue-400" /></div>}
+            <div className={`max-w-[88%] min-w-0 rounded-xl px-4 py-3 text-xs leading-relaxed ${message.role === 'user' ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'border border-[#27272a] bg-[#18181b] text-zinc-200'}`}>
+              {message.tool_events?.map((toolEvent, index) => <ToolEventCard key={`${toolEvent.execution_id || toolEvent.tool_name}-${toolEvent.type}-${index}`} event={toolEvent} />)}
+              {message.content && <div className="whitespace-pre-wrap break-words font-sans">{message.content}</div>}
+              {message.isStreaming && <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse align-middle bg-blue-400" />}
             </div>
-          ))
-        )}
+            {message.role === 'user' && <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-800"><User className="h-4 w-4 text-zinc-300" /></div>}
+          </div>
+        ))}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input Composer */}
-      <div className="p-4 border-t border-[#27272a] bg-[#121215]/40 backdrop-blur">
-        <form onSubmit={handleSubmit} className="max-w-3xl mx-auto relative">
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={inputText}
-            onChange={handleInput}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              hasGeminiKey
-                ? 'Ask Gemini or execute MCP tools... (Enter to send, Shift+Enter for new line)'
-                : 'Configure Gemini API Key in Settings to chat...'
-            }
-            className="w-full bg-[#18181b] border border-[#27272a] focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/60 rounded-xl px-4 py-3 pr-12 text-xs text-zinc-100 placeholder-zinc-500 outline-none resize-none transition-all"
-          />
-          <button
-            type="submit"
-            disabled={!inputText.trim() || isStreaming}
-            className="absolute right-2.5 top-2.5 p-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white transition-all cursor-pointer disabled:cursor-not-allowed shadow-md shadow-blue-600/20"
-          >
-            {isStreaming ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
-            )}
+      <div className="border-t border-[#27272a] bg-[#121215]/40 p-4 backdrop-blur">
+        <form onSubmit={handleSubmit} className="relative mx-auto max-w-3xl">
+          <textarea ref={textareaRef} rows={1} value={inputText} onChange={handleInput} onKeyDown={handleKeyDown} placeholder={hasGeminiKey ? 'Ask Gemini or execute MCP tools... (Enter to send, Shift+Enter for new line)' : 'Configure Gemini API Key in Settings to chat...'} className="w-full resize-none rounded-xl border border-[#27272a] bg-[#18181b] px-4 py-3 pr-12 text-xs text-zinc-100 outline-none transition-all placeholder:text-zinc-500 focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/60" />
+          <button type="submit" disabled={!inputText.trim() || isStreaming} className="absolute right-2.5 top-2.5 cursor-pointer rounded-lg bg-blue-600 p-2 text-white shadow-md shadow-blue-600/20 transition-all hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-600">
+            {isStreaming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
           </button>
         </form>
       </div>
