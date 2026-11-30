@@ -250,7 +250,11 @@ class MCPClientManager:
                     active_request = None
 
         except asyncio.CancelledError:
-            # Cancellation is used as a fallback when graceful shutdown times out.
+            # A transport can raise cancellation while its own AnyIO task group
+            # is unwinding after a failed connection attempt. Do not expose that
+            # as cancellation of the FastAPI lifespan: callers waiting for
+            # startup need an ordinary connection failure. The owner task still
+            # re-raises cancellation so real task cancellation is preserved.
             if active_request is not None:
                 future = active_request.get("future")
                 if future is not None:
@@ -259,7 +263,16 @@ class MCPClientManager:
                         RuntimeError("MCP server connection was cancelled"),
                     )
             if not startup_future.done():
-                startup_future.cancel()
+                owner_failed = True
+                self._server_statuses[server_id] = {
+                    "status": ServerStatusEnum.ERROR,
+                    "error_message": "MCP connection was cancelled during startup",
+                    "tool_count": 0,
+                }
+                self._set_future_exception(
+                    startup_future,
+                    RuntimeError("MCP connection was cancelled during startup"),
+                )
             raise
 
         except Exception as exc:
@@ -298,6 +311,11 @@ class MCPClientManager:
 
             try:
                 await exit_stack.aclose()
+
+            except asyncio.CancelledError:
+                # Preserve genuine cancellation of the owner/application task.
+                raise
+
             except Exception:
                 logger.exception(
                     "Failed to close MCP connection for '%s'",
@@ -308,6 +326,25 @@ class MCPClientManager:
                     self._server_statuses[server_id] = {
                         "status": ServerStatusEnum.ERROR,
                         "error_message": "Failed to close MCP connection",
+                        "tool_count": 0,
+                    }
+
+            except BaseExceptionGroup:
+                # A transport's internal task group may report child cancellation
+                # during cleanup. Preserve actual cancellation of the owner task.
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelling():
+                    raise
+
+                logger.exception(
+                    "MCP transport cleanup raised a BaseExceptionGroup for '%s'",
+                    server_name,
+                )
+                if not owner_failed:
+                    owner_failed = True
+                    self._server_statuses[server_id] = {
+                        "status": ServerStatusEnum.ERROR,
+                        "error_message": "MCP transport cleanup failed",
                         "tool_count": 0,
                     }
 
