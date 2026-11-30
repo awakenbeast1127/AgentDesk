@@ -219,72 +219,16 @@ async def list_tools(q: Optional[str] = Query(None, description="Search query"))
 
 
 @router.post("/tools/execute")
-async def execute_tool(
-        request: ToolExecutionRequest,
-        db: aiosqlite.Connection = Depends(get_db)
-):
+async def execute_tool(request: ToolExecutionRequest):
+    """Block the legacy direct-execution path.
+
+    Tool Catalog calls must be initiated through agent chat so they pass through
+    the same approval and audit pipeline as model-selected MCP calls.
     """
-    Directly execute an MCP tool and log the execution history in SQLite.
-    Used for manual verification in the Tool Catalog.
-    """
-    server_target = request.server_id or request.server_name
-    if not server_target:
-        raise HTTPException(status_code=400, detail="Either server_id or server_name must be specified")
-
-    exec_id = str(uuid.uuid4())
-    start_time = time.time()
-
-    try:
-        result = await mcp_manager.call_tool(
-            server_id_or_name=server_target,
-            tool_name=request.tool_name,
-            arguments=request.arguments
-        )
-        duration_ms = int((time.time() - start_time) * 1000)
-
-        # Log success execution
-        await db.execute(
-            "INSERT INTO tool_executions (id, conversation_id, server_name, tool_name, arguments_json, result_json, status, error_message, duration_ms) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                exec_id,
-                None,
-                request.server_name or server_target,
-                request.tool_name,
-                json.dumps(request.arguments),
-                json.dumps(result),
-                "success",
-                None,
-                duration_ms
-            )
-        )
-        await db.commit()
-
-        return {
-            "execution_id": exec_id,
-            "status": "success",
-            "duration_ms": duration_ms,
-            "result": result
-        }
-
-    except Exception as e:
-        duration_ms = int((time.time() - start_time) * 1000)
-        # Log failure execution
-        await db.execute(
-            "INSERT INTO tool_executions (id, conversation_id, server_name, tool_name, arguments_json, result_json, status, error_message, duration_ms) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                exec_id,
-                None,
-                request.server_name or server_target,
-                request.tool_name,
-                json.dumps(request.arguments),
-                None,
-                "error",
-                str(e),
-                duration_ms
-            )
-        )
-        await db.commit()
-
-        raise HTTPException(status_code=500, detail=f"Tool execution failed: {str(e)}")
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Direct tool execution is disabled. Run the request in AgentDesk chat "
+            "and approve the tool call when prompted."
+        ),
+    )

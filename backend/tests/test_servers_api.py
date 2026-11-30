@@ -34,17 +34,14 @@ def test_servers_api_lifecycle():
         assert calc_search.status_code == 200
         assert len(calc_search.json()) == 1
 
-        # 5. Execute tool via API endpoint
+        # 5. The legacy direct-execution endpoint must not bypass approval.
         exec_res = client.post("/api/tools/execute", json={
             "server_id": server_id,
             "tool_name": "calculate",
             "arguments": {"expression": "25 * 4 + 10"}
         })
-        assert exec_res.status_code == 200
-        exec_data = exec_res.json()
-        assert exec_data["status"] == "success"
-        assert "110" in exec_data["result"]["text"]
-        assert "execution_id" in exec_data
+        assert exec_res.status_code == 409
+        assert "approve" in exec_res.json()["detail"].lower()
 
         # 6. Disconnect server
         disconn_res = client.post(f"/api/servers/{server_id}/disconnect")

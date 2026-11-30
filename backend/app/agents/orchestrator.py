@@ -199,6 +199,7 @@ class AgentOrchestrator:
                 yield {
                     "type": "tool_start",
                     "tool_name": tool.name,
+                    "server_id": tool.server_id,
                     "server_name": tool.server_name,
                     "arguments": arguments,
                 }
@@ -228,6 +229,7 @@ class AgentOrchestrator:
                 yield {
                     "type": "tool_result",
                     "tool_name": tool.name,
+                    "server_id": tool.server_id,
                     "server_name": tool.server_name,
                     "success": result_payload.get("ok", False),
                     "execution_id": result_payload.get("execution_id"),
