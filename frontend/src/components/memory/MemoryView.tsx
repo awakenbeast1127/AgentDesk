@@ -9,7 +9,13 @@ export const MemoryView: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const load = async () => { try { setItems(await fetchAgentMemories()); } catch (e) { setError(String(e)); } };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let active = true;
+    fetchAgentMemories()
+      .then((data) => { if (active) setItems(data); })
+      .catch((e) => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, []);
   const add = async (event: React.FormEvent) => {
     event.preventDefault(); if (!content.trim()) return;
     setBusy(true); setError('');

@@ -1,20 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Send, Sparkles, Bot, User, AlertCircle, Loader2,
+  Send, Sparkles, Bot, User, AlertCircle, Square,
   CheckCircle2, XCircle, Clock3, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import type { AgentToolEvent, Message } from '../../types';
-import type { TaskPlan } from '../../services/websocket';
+import type { AgentActivityEvent, RoutingEvent, TaskPlan } from '../../services/websocket';
 
 interface ChatAreaProps {
   messages: Message[];
   onSendMessage: (text: string) => void;
+  onCancelTurn?: () => void;
   isStreaming: boolean;
   hasGeminiKey: boolean;
   onOpenSettings: () => void;
   modelName: string;
   systemNotice?: string | null;
   taskPlan?: TaskPlan | null;
+  routingInfo?: RoutingEvent | null;
+  agentActivities?: AgentActivityEvent[];
 }
 
 const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
@@ -35,6 +38,11 @@ const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
             : <XCircle className="h-4 w-4 shrink-0 text-red-400" />}
         <span className="font-medium text-zinc-200">{event.tool_name}</span>
         <span className="text-zinc-500">· {event.server_name || 'MCP server'}</span>
+        {event.agent_name && (
+          <span className="rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300">
+            {event.agent_name}
+          </span>
+        )}
         <span className={`ml-auto rounded px-2 py-0.5 text-[10px] ${isStart ? 'bg-amber-500/10 text-amber-300' : succeeded ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>
           {isStart ? 'Requested' : succeeded ? 'Completed' : 'Failed / not executed'}
         </span>
@@ -62,7 +70,7 @@ const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
 };
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
-  messages, onSendMessage, isStreaming, hasGeminiKey, onOpenSettings, modelName, systemNotice, taskPlan,
+  messages, onSendMessage, onCancelTurn, isStreaming, hasGeminiKey, onOpenSettings, modelName, systemNotice, taskPlan, routingInfo, agentActivities = [],
 }) => {
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -99,6 +107,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-zinc-400">Model:</span>
           <span className="rounded border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 font-mono text-xs font-medium text-blue-400">{modelName}</span>
+          {routingInfo && (
+            <span
+              title={routingInfo.reason}
+              className={`rounded border px-2 py-0.5 text-[10px] font-medium ${routingInfo.mode === 'multi' ? 'border-violet-400/25 bg-violet-400/10 text-violet-300' : 'border-cyan-400/25 bg-cyan-400/10 text-cyan-300'}`}
+            >
+              {routingInfo.mode === 'multi' ? `Multi-agent (${routingInfo.specialists.join(' → ') || 'supervisor'})` : 'Direct agent'}
+            </span>
+          )}
         </div>
         {!hasGeminiKey && (
           <button onClick={onOpenSettings} className="flex cursor-pointer items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-400 hover:bg-amber-500/20">
@@ -109,6 +125,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
       <div className="flex-1 space-y-6 overflow-y-auto p-6">
         {systemNotice && <div className="mx-auto max-w-3xl rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">{systemNotice}</div>}
+        {agentActivities.length > 0 && (
+          <section className="mx-auto max-w-3xl rounded-xl border border-violet-400/20 bg-violet-400/[0.035] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-[10px] font-semibold uppercase tracking-[.16em] text-violet-300">Multi-agent activity</div>
+              <span className="text-[10px] text-zinc-500">{agentActivities.length} agent events</span>
+            </div>
+            <ol className="space-y-2">
+              {agentActivities.map((activity) => (
+                <li key={`${activity.task_id}-${activity.agent}`} className="flex items-start gap-2 text-xs">
+                  <span className={`mt-0.5 h-2 w-2 shrink-0 rounded-full ${activity.status === 'completed' ? 'bg-emerald-400' : activity.status === 'failed' ? 'bg-red-400' : 'animate-pulse bg-violet-400'}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-zinc-200">{activity.agent_name}</div>
+                    <div className="mt-0.5 text-[11px] text-zinc-500">{activity.message || activity.status || 'Working'}</div>
+                  </div>
+                  <span className="text-[10px] uppercase text-zinc-500">{activity.status || 'running'}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         {taskPlan && (
           <section className="mx-auto max-w-3xl rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-4">
             <div className="mb-3 flex items-center justify-between">
@@ -154,9 +190,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       <div className="border-t border-[#27272a] bg-[#121215]/40 p-4 backdrop-blur">
         <form onSubmit={handleSubmit} className="relative mx-auto max-w-3xl">
           <textarea ref={textareaRef} rows={1} value={inputText} onChange={handleInput} onKeyDown={handleKeyDown} placeholder={hasGeminiKey ? 'Ask Gemini or execute MCP tools... (Enter to send, Shift+Enter for new line)' : 'Configure Gemini API Key in Settings to chat...'} className="w-full resize-none rounded-xl border border-[#27272a] bg-[#18181b] px-4 py-3 pr-12 text-xs text-zinc-100 outline-none transition-all placeholder:text-zinc-500 focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/60" />
-          <button type="submit" disabled={!inputText.trim() || isStreaming} className="absolute right-2.5 top-2.5 cursor-pointer rounded-lg bg-blue-600 p-2 text-white shadow-md shadow-blue-600/20 transition-all hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-600">
-            {isStreaming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-          </button>
+          {isStreaming && onCancelTurn ? (
+            <button
+              type="button"
+              onClick={onCancelTurn}
+              title="Stop response"
+              className="absolute right-2.5 top-2.5 cursor-pointer rounded-lg bg-rose-600 p-2 text-white shadow-md shadow-rose-600/20 transition-all hover:bg-rose-500"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
+          ) : (
+            <button type="submit" disabled={!inputText.trim() || isStreaming} className="absolute right-2.5 top-2.5 cursor-pointer rounded-lg bg-blue-600 p-2 text-white shadow-md shadow-blue-600/20 transition-all hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-600">
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          )}
         </form>
       </div>
     </div>

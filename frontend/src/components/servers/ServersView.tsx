@@ -39,7 +39,14 @@ export const ServersView: React.FC<{ onOpenSettings?: () => void }> = () => {
     }
   }, []);
 
-  useEffect(() => { void loadServers(); }, [loadServers]);
+  useEffect(() => {
+    let active = true;
+    fetchServers()
+      .then((data) => { if (active) { setError(''); setServers(data); } })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Unable to load MCP servers'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
  const runServerAction = async (
   server: MCPServer,

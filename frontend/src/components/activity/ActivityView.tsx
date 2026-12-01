@@ -42,7 +42,22 @@ export const ActivityView: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { load(); const timer = window.setInterval(load, 5000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch('/api/activity?limit=200');
+        if (!response.ok) throw new Error('Could not load execution history');
+        const data = await response.json();
+        if (active) { setError(''); setItems(data.items || []); }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load activity');
+      } finally { if (active) setLoading(false); }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   return (
     <div className="flex-1 flex flex-col h-screen bg-[#09090b] text-zinc-100 overflow-y-auto">

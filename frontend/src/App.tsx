@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sidebar, type AppTab } from './components/layout/Sidebar';
 import { ChatArea } from './components/chat/ChatArea';
 import { ServersView } from './components/servers/ServersView';
@@ -12,7 +12,7 @@ import {
   fetchConversations, createConversation, fetchConversation, deleteConversation,
   fetchSettings, updateSettings,
 } from './services/api';
-import { ChatWebSocketClient, type ApprovalRequest, type TaskPlan } from './services/websocket';
+import { ChatWebSocketClient, type ApprovalRequest, type TaskPlan, type AgentActivityEvent, type RoutingEvent } from './services/websocket';
 import type { AgentToolEvent, Conversation, Message, SettingsData } from './types';
 
 
@@ -23,6 +23,8 @@ export const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentPlan, setCurrentPlan] = useState<TaskPlan | null>(null);
+  const [routingInfo, setRoutingInfo] = useState<RoutingEvent | null>(null);
+  const [agentActivities, setAgentActivities] = useState<AgentActivityEvent[]>([]);
   const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [systemNotice, setSystemNotice] = useState<string | null>(null);
@@ -34,26 +36,42 @@ export const App: React.FC = () => {
   });
   const wsClientRef = useRef<ChatWebSocketClient | null>(null);
 
-  useEffect(() => {
-    void loadSettings();
-    void loadConversations();
-    return () => wsClientRef.current?.destroy();
+  const selectConversation = useCallback(async (id: string) => {
+    setActiveConversationId(id); setPendingApproval(null); setCurrentPlan(null); setRoutingInfo(null); setAgentActivities([]); setSystemNotice(null);
+    try { const conversation = await fetchConversation(id); setMessages(conversation.messages || []); }
+    catch (error) { console.error('Error fetching conversation:', error); }
   }, []);
 
-  const loadSettings = async () => {
-    try { setSettings(await fetchSettings()); }
-    catch (error) { console.error('Error loading settings:', error); }
-  };
-
-  const loadConversations = async () => {
+  const refreshConversations = useCallback(async () => {
     try {
       const list = await fetchConversations();
       setConversations(list);
-      if (list.length > 0 && !activeConversationId) void selectConversation(list[0].id);
-    } catch (error) { console.error('Error loading conversations:', error); }
-  };
+      return list;
+    } catch (error) {
+      console.error('Error loading conversations:', error);
+      return [];
+    }
+  }, []);
 
-  const appendToolEvent = (event: AgentToolEvent) => {
+  useEffect(() => {
+    let active = true;
+    fetchSettings()
+      .then((data) => { if (active) setSettings(data); })
+      .catch((error) => console.error('Error loading settings:', error));
+    fetchConversations()
+      .then((list) => {
+        if (!active) return;
+        setConversations(list);
+        if (list.length > 0) void selectConversation(list[0].id);
+      })
+      .catch((error) => console.error('Error loading conversations:', error));
+    return () => {
+      active = false;
+      wsClientRef.current?.destroy();
+    };
+  }, [selectConversation]);
+
+  const appendToolEvent = useCallback((event: AgentToolEvent) => {
     if (!event.message_id) return;
     if (event.type === 'tool_result') setSystemNotice(null);
     setMessages((previous) => previous.map((message) => {
@@ -69,7 +87,7 @@ export const App: React.FC = () => {
       }
       return { ...message, tool_events: [...existing, event] };
     }));
-  };
+  }, []);
 
   useEffect(() => {
     if (!activeConversationId) {
@@ -78,12 +96,13 @@ export const App: React.FC = () => {
     wsClientRef.current?.destroy();
     wsClientRef.current = new ChatWebSocketClient(activeConversationId, {
       onStart: (data) => {
-        setIsStreaming(true); setSystemNotice(null);
+        setIsStreaming(true); setSystemNotice(null); setCurrentPlan(null); setRoutingInfo(null); setAgentActivities([]);
         setMessages((previous) => [...previous, {
           id: data.message_id, conversation_id: activeConversationId, role: 'assistant',
           content: '', created_at: new Date().toISOString(), isStreaming: true, tool_events: [],
         }]);
       },
+      onRouting: (data) => setRoutingInfo(data),
       onChunk: (data) => setMessages((previous) => previous.map((message) =>
         message.id === data.message_id ? { ...message, content: message.content + data.content } : message)),
       onToolStart: appendToolEvent,
@@ -92,7 +111,7 @@ export const App: React.FC = () => {
         setIsStreaming(false);
         setMessages((previous) => previous.map((message) =>
           message.id === data.message_id ? { ...message, content: data.content, isStreaming: false } : message));
-        void loadConversations();
+        void refreshConversations();
       },
       onError: (data) => {
         setIsStreaming(false);
@@ -109,6 +128,7 @@ export const App: React.FC = () => {
         });
       },
       onTaskPlan: (plan) => setCurrentPlan(plan),
+      onAgentEvent: (event) => setAgentActivities((previous) => [...previous.filter((item) => !(item.task_id === event.task_id && item.agent === event.agent)), event]),
       onApprovalRequired: (data) => {
         setSystemNotice(null); setPendingApproval(data); // Keep the user in Agent Workspace; approval is shown inline.
       },
@@ -119,19 +139,13 @@ export const App: React.FC = () => {
       onNotice: (data) => setSystemNotice(data.message),
     });
     return () => wsClientRef.current?.destroy();
-  }, [activeConversationId]);
-
-  const selectConversation = async (id: string) => {
-    setActiveConversationId(id); setPendingApproval(null); setCurrentPlan(null); setSystemNotice(null);
-    try { const conversation = await fetchConversation(id); setMessages(conversation.messages || []); }
-    catch (error) { console.error('Error fetching conversation:', error); }
-  };
+  }, [activeConversationId, appendToolEvent, refreshConversations]);
 
   const handleNewChat = async () => {
     try {
       const conversation = await createConversation('New Chat');
       setConversations((previous) => [conversation, ...previous]);
-      setActiveConversationId(conversation.id); setMessages([]); setPendingApproval(null); setCurrentPlan(null);
+      setActiveConversationId(conversation.id); setMessages([]); setPendingApproval(null); setCurrentPlan(null); setRoutingInfo(null); setAgentActivities([]);
       setSystemNotice(null); setCurrentTab('chat');
     } catch (error) { console.error('Error creating conversation:', error); }
   };
@@ -156,7 +170,7 @@ export const App: React.FC = () => {
         const conversation = await createConversation('New Chat');
         id = conversation.id; setConversations((previous) => [conversation, ...previous]);
         setActiveConversationId(id); setMessages([]);
-      } catch (error) { setSystemNotice('Could not create a conversation. Please try again.'); return; }
+      } catch { setSystemNotice('Could not create a conversation. Please try again.'); return; }
     }
     setCurrentTab('chat');
     setMessages((previous) => [...previous, {
@@ -183,6 +197,10 @@ export const App: React.FC = () => {
       : 'Tool call rejected. It will not be executed.');
   };
 
+  const handleCancelTurn = () => {
+    wsClientRef.current?.cancelTurn();
+  };
+
   const handleSaveSettings = async (data: any) => setSettings(await updateSettings(data));
 
   return (
@@ -199,9 +217,9 @@ export const App: React.FC = () => {
           hasGeminiKey={settings.has_gemini_key} modelName={settings.gemini_model}
           onOpenSettings={() => setIsSettingsOpen(true)} />}
         {currentTab === 'chat' && <ChatArea messages={messages} onSendMessage={handleSendMessage}
-          isStreaming={isStreaming} hasGeminiKey={settings.has_gemini_key}
+          onCancelTurn={handleCancelTurn} isStreaming={isStreaming} hasGeminiKey={settings.has_gemini_key}
           onOpenSettings={() => setIsSettingsOpen(true)} modelName={settings.gemini_model}
-          systemNotice={systemNotice} taskPlan={currentPlan} />}
+          systemNotice={systemNotice} taskPlan={currentPlan} routingInfo={routingInfo} agentActivities={agentActivities} />}
         {currentTab === 'servers' && <ServersView onOpenSettings={() => setIsSettingsOpen(true)} />}
         {currentTab === 'tools' && <ToolsView />}
         {currentTab === 'approvals' && <ApprovalCenter request={pendingApproval}

@@ -18,7 +18,14 @@ export const ToolsView: React.FC = () => {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { void loadTools(''); }, []);
+  useEffect(() => {
+    let active = true;
+    fetchTools('')
+      .then((data) => { if (active) setTools(data); })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Could not load discovered tools'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   const filtered = tools;
 
   return (

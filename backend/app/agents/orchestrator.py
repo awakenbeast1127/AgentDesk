@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from ..llm.gemini_provider import GeminiProvider
 from ..mcp.manager import MCPClientManager
@@ -96,6 +96,7 @@ class AgentOrchestrator:
         conversation_id: str = "",
         approval_notify=None,
         approval_scope: str = "default",
+        tool_filter: Optional[Callable[[MCPTool], bool]] = None,
     ) -> None:
         self.provider = provider or GeminiProvider()
         if manager is None:
@@ -107,6 +108,7 @@ class AgentOrchestrator:
         self.conversation_id = conversation_id
         self.approval_notify = approval_notify
         self.approval_scope = approval_scope
+        self.tool_filter = tool_filter
 
     def _tool_definitions(self, tools: List[MCPTool]):
         declarations = []
@@ -140,7 +142,8 @@ class AgentOrchestrator:
         system_instruction: Optional[str] = None,
     ) -> AsyncIterator[Dict[str, Any]]:
         """Yield UI events; every agent tool call passes through approval and audit."""
-        tools = self.manager.get_all_tools()
+        all_tools = self.manager.get_all_tools()
+        tools = [t for t in all_tools if self.tool_filter(t)] if self.tool_filter else all_tools
         if not tools:
             latest = str(messages[-1].get("content", "")) if messages else ""
             tool_intent = re.search(
@@ -148,7 +151,7 @@ class AgentOrchestrator:
                 latest,
                 re.IGNORECASE,
             )
-            if tool_intent:
+            if tool_intent and not all_tools:
                 yield {
                     "type": "token",
                     "content": (

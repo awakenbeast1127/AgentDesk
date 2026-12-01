@@ -2,7 +2,10 @@ export interface AgentToolEvent {
   type: 'tool_start' | 'tool_result';
   message_id?: string;
   tool_name: string;
+  server_id?: string;
   server_name?: string;
+  agent?: string;
+  agent_name?: string;
   arguments?: Record<string, unknown>;
   success?: boolean;
   execution_id?: string;

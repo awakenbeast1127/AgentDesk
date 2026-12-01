@@ -1,0 +1,28 @@
+warning: in the working copy of 'backend/app/api/ws.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/app/db/models.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_api_endpoints.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_mcp_startup_cancellation.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/test_servers_api.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/components/chat/ChatArea.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/components/servers/ServersView.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/components/tools/ToolsView.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/types/index.ts', LF will be replaced by CRLF the next time Git touches it
+ backend/app/agents/orchestrator.py                |   9 [32m+[m[31m-[m
+ backend/app/agents/runtime.py                     |  24 [31m--[m
+ backend/app/api/ws.py                             | 392 [32m++++++++++++++[m[31m--------[m
+ backend/app/db/models.py                          |  23 [31m--[m
+ backend/app/main.py                               |   4 [32m+[m[31m-[m
+ backend/tests/test_agent_orchestrator.py          |   3 [32m+[m
+ backend/tests/test_api_endpoints.py               |  12 [32m+[m
+ backend/tests/test_mcp_startup_cancellation.py    |  40 [32m+[m[31m--[m
+ backend/tests/test_servers_api.py                 |  29 [32m+[m[31m-[m
+ frontend/src/App.tsx                              |  78 [32m+++[m[31m--[m
+ frontend/src/components/activity/ActivityView.tsx |  17 [32m+[m[31m-[m
+ frontend/src/components/chat/ChatArea.tsx         |  59 [32m+++[m[31m-[m
+ frontend/src/components/memory/MemoryView.tsx     |   8 [32m+[m[31m-[m
+ frontend/src/components/overview/OverviewView.tsx |   3 [32m+[m[31m-[m
+ frontend/src/components/servers/ServersView.tsx   |   9 [32m+[m[31m-[m
+ frontend/src/components/tools/ToolsView.tsx       |   9 [32m+[m[31m-[m
+ frontend/src/services/websocket.ts                |  68 [32m++++[m
+ frontend/src/types/index.ts                       |   3 [32m+[m
+ 18 files changed, 532 insertions(+), 258 deletions(-)

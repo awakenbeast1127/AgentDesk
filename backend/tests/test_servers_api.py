@@ -1,7 +1,19 @@
 import sys
 import pytest
 from fastapi.testclient import TestClient
+from backend.app.activity.repository import activity_repository
+from backend.app.agents.runtime import runtime
+from backend.app.config import settings
 from backend.app.main import app
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "servers_api.db"
+    monkeypatch.setattr(settings, "DB_PATH", db_file)
+    monkeypatch.setattr(runtime, "db_path", db_file)
+    monkeypatch.setattr(activity_repository, "db_path", db_file)
+    yield
 
 def test_servers_api_lifecycle():
     with TestClient(app) as client:
@@ -34,15 +46,20 @@ def test_servers_api_lifecycle():
         assert calc_search.status_code == 200
         calc_matches = calc_search.json()
 
-        assert len(calc_matches) >= 2
+        assert len(calc_matches) >= 1
+        assert any(
+            tool["server_name"] == "Local Test Server (stdio)"
+            for tool in calc_matches
+        )
 
         # Identically named tools must retain their individual server identities.
+        # The lifecycle test connects only the STDIO server.
+        # Verify that its tool retains the correct server identity.
         matching_server_ids = {
             tool["server_id"] for tool in calc_matches
         }
 
-        assert len(matching_server_ids) >= 2
-
+        assert matching_server_ids == {server_id}
         # 5. The legacy direct-execution endpoint must not bypass approval.
         exec_res = client.post("/api/tools/execute", json={
             "server_id": server_id,
@@ -59,14 +76,10 @@ def test_servers_api_lifecycle():
 
         # Verify the disconnected server's tools are removed,
         # while tools from other connected servers remain available.
+        # Verify the disconnected server's tools are removed.
         remaining_tools = client.get("/api/tools").json()
 
         assert all(
-            tool["server_id"] != server_id
-            for tool in remaining_tools
-        )
-
-        assert any(
             tool["server_id"] != server_id
             for tool in remaining_tools
         )

@@ -25,6 +25,9 @@ class FakeManager:
     def get_all_tools(self):
         return [FakeTool()]
 
+    def is_connected(self, server_id):
+        return True
+
     async def call_tool(
         self,
         server_id_or_name,

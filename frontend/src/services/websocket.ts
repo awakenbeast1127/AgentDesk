@@ -33,7 +33,26 @@ export interface WebSocketError {
   retryable?: boolean;
 }
 
+export interface RoutingEvent {
+  mode: 'single' | 'multi';
+  reason: string;
+  specialists: string[];
+  message_id?: string;
+}
+
+export interface AgentActivityEvent {
+  type: 'agent_start' | 'agent_update' | 'agent_complete';
+  task_id: string;
+  agent: string;
+  agent_name: string;
+  agent_task_id?: string;
+  status?: 'running' | 'completed' | 'failed';
+  message?: string;
+}
+
 export interface WebSocketCallbacks {
+  onRouting?: (data: RoutingEvent) => void;
+  onAgentEvent?: (event: AgentActivityEvent) => void;
   onStart?: (data: {
     message_id: string;
     user_message_id: string;
@@ -187,6 +206,43 @@ export class ChatWebSocketClient {
             break;
           }
 
+          case 'routing': {
+            const mode = getString(payload, 'mode');
+            const reason = getString(payload, 'reason') || '';
+            const specialists = Array.isArray(payload.specialists)
+              ? payload.specialists.filter((item): item is string => typeof item === 'string')
+              : [];
+            if (mode === 'single' || mode === 'multi') {
+              this.callbacks.onRouting?.({
+                mode,
+                reason,
+                specialists,
+                message_id: getString(payload, 'message_id'),
+              });
+            }
+            break;
+          }
+
+          case 'agent_start':
+          case 'agent_update':
+          case 'agent_complete': {
+            const task_id = getString(payload, 'task_id');
+            const agent = getString(payload, 'agent');
+            const agent_name = getString(payload, 'agent_name');
+            if (task_id && agent && agent_name) {
+              this.callbacks.onAgentEvent?.({
+                type: payload.type as AgentActivityEvent['type'],
+                task_id,
+                agent,
+                agent_name,
+                agent_task_id: getString(payload, 'agent_task_id'),
+                status: getString(payload, 'status') as AgentActivityEvent['status'],
+                message: getString(payload, 'message'),
+              });
+            }
+            break;
+          }
+
           case 'task_plan': {
             if (isRecord(payload.plan) && typeof payload.plan.id === 'string'
               && Array.isArray(payload.plan.steps)) {
@@ -288,6 +344,18 @@ export class ChatWebSocketClient {
     this.ws.send(JSON.stringify({
       type: 'user_message',
       content,
+    }));
+
+    return true;
+  }
+
+  public cancelTurn(): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    this.ws.send(JSON.stringify({
+      type: 'cancel_turn',
     }));
 
     return true;

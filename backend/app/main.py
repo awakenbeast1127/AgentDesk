@@ -44,10 +44,10 @@ async def seed_default_test_servers():
                     None
                 )
             )
-            # Streamable HTTP test server entry
+            # Streamable HTTP test server entry (disabled by default until started via --http)
             await db.execute(
                 "INSERT INTO mcp_servers (id, name, transport_type, command, args_json, url, is_enabled, is_sensitive) "
-                "VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
+                "VALUES (?, ?, ?, ?, ?, ?, 0, 0)",
                 (
                     "default-http-test",
                     "Local Test Server (Streamable HTTP)",

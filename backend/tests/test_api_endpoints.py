@@ -1,6 +1,18 @@
 import pytest
 from fastapi.testclient import TestClient
+from backend.app.activity.repository import activity_repository
+from backend.app.agents.runtime import runtime
+from backend.app.config import settings
 from backend.app.main import app
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "api_endpoints.db"
+    monkeypatch.setattr(settings, "DB_PATH", db_file)
+    monkeypatch.setattr(runtime, "db_path", db_file)
+    monkeypatch.setattr(activity_repository, "db_path", db_file)
+    yield
 
 def test_api_health():
     with TestClient(app) as client:
