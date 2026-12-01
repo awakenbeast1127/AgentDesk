@@ -32,7 +32,16 @@ def test_servers_api_lifecycle():
         # 4. Search tool catalog
         calc_search = client.get("/api/tools?q=calculate")
         assert calc_search.status_code == 200
-        assert len(calc_search.json()) == 1
+        calc_matches = calc_search.json()
+
+        assert len(calc_matches) >= 2
+
+        # Identically named tools must retain their individual server identities.
+        matching_server_ids = {
+            tool["server_id"] for tool in calc_matches
+        }
+
+        assert len(matching_server_ids) >= 2
 
         # 5. The legacy direct-execution endpoint must not bypass approval.
         exec_res = client.post("/api/tools/execute", json={
@@ -48,6 +57,16 @@ def test_servers_api_lifecycle():
         assert disconn_res.status_code == 200
         assert disconn_res.json()["status"] == "disconnected"
 
-        # Verify tool catalog is now empty
-        empty_tools = client.get("/api/tools").json()
-        assert len(empty_tools) == 0
+        # Verify the disconnected server's tools are removed,
+        # while tools from other connected servers remain available.
+        remaining_tools = client.get("/api/tools").json()
+
+        assert all(
+            tool["server_id"] != server_id
+            for tool in remaining_tools
+        )
+
+        assert any(
+            tool["server_id"] != server_id
+            for tool in remaining_tools
+        )

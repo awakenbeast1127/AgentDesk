@@ -69,3 +69,18 @@ export const fetchTools = (query?: string) => {
   const suffix = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
   return request<ToolInfo[]>(`/tools${suffix}`);
 };
+
+
+// Agent runtime: persistent plans and explicit long-term memory
+export interface AgentMemory {
+  id: string;
+  content: string;
+  category: string;
+  source: string;
+  created_at: string;
+}
+export const fetchAgentMemories = () => request<AgentMemory[]>('/agent/memories');
+export const createAgentMemory = (content: string, category = 'general') =>
+  request<AgentMemory>('/agent/memories', { method: 'POST', body: JSON.stringify({ content, category }) });
+export const deleteAgentMemory = (id: string) =>
+  request<{ deleted: boolean; id: string }>(`/agent/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });

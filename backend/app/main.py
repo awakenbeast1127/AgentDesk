@@ -13,6 +13,7 @@ from .api.settings_api import router as settings_router
 from .api.ws import router as ws_router
 from .api.servers import router as servers_router
 from .activity.routes import router as activity_router
+from .api.agent_runtime import router as agent_runtime_router
 from .mcp.manager import mcp_manager
 from .mcp.lifecycle import restore_enabled_servers
 from .mcp.supervisor import mcp_supervisor
@@ -92,6 +93,7 @@ app.include_router(settings_router)
 app.include_router(ws_router)
 app.include_router(servers_router)
 app.include_router(activity_router)
+app.include_router(agent_runtime_router)
 
 @app.get("/api/health")
 async def health_check():

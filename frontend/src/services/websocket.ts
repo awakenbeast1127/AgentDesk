@@ -1,6 +1,23 @@
 
 import type { AgentToolEvent } from '../types';
 
+export interface TaskPlanStep {
+  id: string;
+  step_number: number;
+  title: string;
+  description: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'skipped';
+  result?: string | null;
+  error?: string | null;
+}
+export interface TaskPlan {
+  id: string;
+  conversation_id: string;
+  goal: string;
+  status: string;
+  steps: TaskPlanStep[];
+}
+
 export interface ApprovalRequest {
   execution_id: string;
   server_id: string;
@@ -33,6 +50,7 @@ export interface WebSocketCallbacks {
   onToolStart?: (data: AgentToolEvent) => void;
   onToolResult?: (data: AgentToolEvent) => void;
   onApprovalRequired?: (data: ApprovalRequest) => void;
+  onTaskPlan?: (plan: TaskPlan) => void;
   onApprovalExpired?: (data: { execution_id: string }) => void;
   onNotice?: (data: { message: string }) => void;
   onOpen?: () => void;
@@ -166,6 +184,14 @@ export class ChatWebSocketClient {
               type: 'tool_result',
               created_at: new Date().toISOString(),
             } as AgentToolEvent);
+            break;
+          }
+
+          case 'task_plan': {
+            if (isRecord(payload.plan) && typeof payload.plan.id === 'string'
+              && Array.isArray(payload.plan.steps)) {
+              this.callbacks.onTaskPlan?.(payload.plan as unknown as TaskPlan);
+            }
             break;
           }
 

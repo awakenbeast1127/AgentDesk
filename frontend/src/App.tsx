@@ -7,11 +7,12 @@ import { ActivityView } from './components/activity/ActivityView';
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalCenter } from './components/approvals/ApprovalCenter';
 import { SettingsModal } from './components/settings/SettingsModal';
+import { MemoryView } from './components/memory/MemoryView';
 import {
   fetchConversations, createConversation, fetchConversation, deleteConversation,
   fetchSettings, updateSettings,
 } from './services/api';
-import { ChatWebSocketClient, type ApprovalRequest } from './services/websocket';
+import { ChatWebSocketClient, type ApprovalRequest, type TaskPlan } from './services/websocket';
 import type { AgentToolEvent, Conversation, Message, SettingsData } from './types';
 
 
@@ -21,6 +22,7 @@ export const App: React.FC = () => {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [currentPlan, setCurrentPlan] = useState<TaskPlan | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ApprovalRequest | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [systemNotice, setSystemNotice] = useState<string | null>(null);
@@ -106,8 +108,9 @@ export const App: React.FC = () => {
             created_at: new Date().toISOString(), isStreaming: false }];
         });
       },
+      onTaskPlan: (plan) => setCurrentPlan(plan),
       onApprovalRequired: (data) => {
-        setSystemNotice(null); setPendingApproval(data); setCurrentTab('approvals');
+        setSystemNotice(null); setPendingApproval(data); // Keep the user in Agent Workspace; approval is shown inline.
       },
       onApprovalExpired: (data) => {
         setPendingApproval((current) => current?.execution_id === data.execution_id ? null : current);
@@ -119,7 +122,7 @@ export const App: React.FC = () => {
   }, [activeConversationId]);
 
   const selectConversation = async (id: string) => {
-    setActiveConversationId(id); setPendingApproval(null); setSystemNotice(null);
+    setActiveConversationId(id); setPendingApproval(null); setCurrentPlan(null); setSystemNotice(null);
     try { const conversation = await fetchConversation(id); setMessages(conversation.messages || []); }
     catch (error) { console.error('Error fetching conversation:', error); }
   };
@@ -128,7 +131,7 @@ export const App: React.FC = () => {
     try {
       const conversation = await createConversation('New Chat');
       setConversations((previous) => [conversation, ...previous]);
-      setActiveConversationId(conversation.id); setMessages([]); setPendingApproval(null);
+      setActiveConversationId(conversation.id); setMessages([]); setPendingApproval(null); setCurrentPlan(null);
       setSystemNotice(null); setCurrentTab('chat');
     } catch (error) { console.error('Error creating conversation:', error); }
   };
@@ -198,14 +201,43 @@ export const App: React.FC = () => {
         {currentTab === 'chat' && <ChatArea messages={messages} onSendMessage={handleSendMessage}
           isStreaming={isStreaming} hasGeminiKey={settings.has_gemini_key}
           onOpenSettings={() => setIsSettingsOpen(true)} modelName={settings.gemini_model}
-          systemNotice={systemNotice} />}
+          systemNotice={systemNotice} taskPlan={currentPlan} />}
         {currentTab === 'servers' && <ServersView onOpenSettings={() => setIsSettingsOpen(true)} />}
         {currentTab === 'tools' && <ToolsView />}
         {currentTab === 'approvals' && <ApprovalCenter request={pendingApproval}
           busy={approvalBusy} onDecision={handleApprovalDecision}
           onGoToChat={() => setCurrentTab('chat')} />}
         {currentTab === 'activity' && <ActivityView />}
+        {currentTab === 'memory' && <MemoryView />}
       </main>
+      {pendingApproval && (
+        <div className="fixed bottom-5 right-5 z-[100] w-[min(440px,calc(100vw-2rem))] rounded-2xl border border-amber-300/25 bg-[#151923] shadow-2xl shadow-black/50">
+          <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+            <div>
+              <p className="text-xs font-semibold text-amber-200">Approval required</p>
+              <p className="mt-1 text-[10px] text-zinc-500">Review the exact server and tool before execution.</p>
+            </div>
+            <span className="rounded-full bg-amber-300/10 px-2 py-1 text-[9px] uppercase tracking-wider text-amber-200">Pending</span>
+          </div>
+          <div className="space-y-3 p-5">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-lg bg-black/20 p-3">
+                <p className="text-[9px] uppercase text-zinc-600">Tool</p>
+                <p className="mt-1 truncate text-xs font-semibold text-white">{pendingApproval.tool_name}</p>
+              </div>
+              <div className="rounded-lg bg-black/20 p-3">
+                <p className="text-[9px] uppercase text-zinc-600">Selected server</p>
+                <p className="mt-1 truncate text-xs font-semibold text-white">{pendingApproval.server_name}</p>
+              </div>
+            </div>
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[#090c12] p-3 text-[10px] leading-5 text-cyan-100">{JSON.stringify(pendingApproval.arguments, null, 2)}</pre>
+            <div className="flex justify-end gap-2">
+              <button disabled={approvalBusy} onClick={() => handleApprovalDecision('reject')} className="rounded-lg border border-rose-300/20 px-4 py-2 text-[10px] text-rose-200 disabled:opacity-50">Reject</button>
+              <button disabled={approvalBusy} onClick={() => handleApprovalDecision('approve')} className="rounded-lg bg-emerald-300 px-4 py-2 text-[10px] font-bold text-emerald-950 disabled:opacity-50">Approve & execute</button>
+            </div>
+          </div>
+        </div>
+      )}
       <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)}
         settings={settings} onSave={handleSaveSettings} />
     </div>

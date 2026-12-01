@@ -6,6 +6,7 @@ MCP calls.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -141,11 +142,30 @@ class AgentOrchestrator:
         """Yield UI events; every agent tool call passes through approval and audit."""
         tools = self.manager.get_all_tools()
         if not tools:
-            async for token in self.provider.stream_text(
-                messages, system_instruction=system_instruction
-            ):
-                if token:
-                    yield {"type": "token", "content": token}
+            latest = str(messages[-1].get("content", "")) if messages else ""
+            tool_intent = re.search(
+                r"\b(calculate|compute|run|execute|call the tool|use the tool|fetch|query the database)\b",
+                latest,
+                re.IGNORECASE,
+            )
+            if tool_intent:
+                yield {
+                    "type": "token",
+                    "content": (
+                        "I can't execute that request because no MCP servers are currently connected. "
+                        "Connect a server that provides the required tool, then try again."
+                    ),
+                }
+                return
+            try:
+                async with asyncio.timeout(60):
+                    async for token in self.provider.stream_text(
+                        messages, system_instruction=system_instruction
+                    ):
+                        if token:
+                            yield {"type": "token", "content": token}
+            except TimeoutError:
+                yield {"type": "token", "content": "The model request timed out after 60 seconds. Please retry."}
             return
 
         declarations, registry = self._tool_definitions(tools)
@@ -204,15 +224,45 @@ class AgentOrchestrator:
                     "arguments": arguments,
                 }
                 try:
-                    if self.approval_notify is None:
+                    if not self.manager.is_connected(tool.server_id):
+                        unavailable_message = (
+                            f"The selected MCP server '{tool.server_name}' is no longer connected. "
+                            "No alternate server was selected automatically."
+                        )
+                        result_payload = await self.execution.record_unavailable(
+                            conversation_id=self.conversation_id,
+                            tool=tool,
+                            arguments=arguments,
+                            error=unavailable_message,
+                        )
+                    elif self.approval_notify is None:
                         raise RuntimeError("Approval channel is unavailable; refusing to execute tool.")
-                    result_payload = await self.execution.execute_agent_tool(
-                        conversation_id=self.conversation_id,
-                        tool=tool,
-                        arguments=arguments,
-                        notify=self.approval_notify,
-                        approval_scope=self.approval_scope,
-                    )
+                    else:
+                        # Bounded recovery: retry only transient infrastructure failures.
+                        # Rejections, timeouts, validation errors and permission failures are not replayed.
+                        result_payload = None
+                        for attempt in range(2):
+                            result_payload = await self.execution.execute_agent_tool(
+                                conversation_id=self.conversation_id,
+                                tool=tool,
+                                arguments=arguments,
+                                notify=self.approval_notify,
+                                approval_scope=self.approval_scope,
+                            )
+                            if result_payload.get("ok") or result_payload.get("rejected"):
+                                break
+                            failure_text = str(result_payload.get("error", "")).lower()
+                            transient = any(marker in failure_text for marker in (
+                                "connection", "temporarily unavailable", "service unavailable",
+                                "transport closed", "broken pipe", "network",
+                            ))
+                            if not transient or attempt == 1:
+                                result_payload["failure_class"] = "transient" if transient else "execution"
+                                result_payload["retryable"] = transient and attempt == 0
+                                break
+                            logger.warning("Transient MCP failure for %s; retrying once", tool.name)
+                        if result_payload is None:
+                            result_payload = {"ok": False, "error": "Execution did not return a result."}
                 except Exception as exc:
                     logger.exception("Controlled MCP tool execution failed: %s", tool.name)
                     result_payload = {

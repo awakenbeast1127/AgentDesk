@@ -29,6 +29,31 @@ class ExecutionManager:
         self.approvals = approvals
         self.timeout_seconds = timeout_seconds
 
+    async def record_unavailable(self, *, conversation_id: str, tool, arguments: dict[str, Any], error: str) -> dict[str, Any]:
+        """Persist a preflight failure without creating an approval or dispatching a tool."""
+        execution_id = await self.audit.create(
+            conversation_id=conversation_id,
+            server_id=tool.server_id,
+            server_name=tool.server_name,
+            tool_name=tool.name,
+            arguments=arguments,
+        )
+        await self.audit.update(
+            execution_id,
+            "error",
+            approval_decision="not_required_server_unavailable",
+            error=error,
+        )
+        return {
+            "ok": False,
+            "execution_id": execution_id,
+            "server_id": tool.server_id,
+            "server_name": tool.server_name,
+            "tool_name": tool.name,
+            "failure_class": "server_unavailable",
+            "error": error,
+        }
+
     async def execute_agent_tool(
         self,
         *,

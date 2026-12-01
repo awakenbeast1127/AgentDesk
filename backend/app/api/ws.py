@@ -12,6 +12,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from ..agents.orchestrator import AgentOrchestrator
 from ..approvals.manager import approval_manager
 from ..config import settings
+from ..agents.runtime import runtime
 
 logger = logging.getLogger("agentdesk.ws")
 router = APIRouter(tags=["websocket"])
@@ -141,15 +142,22 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
                     (user_msg_id, conversation_id, "user", user_text),
                 )
                 await db.commit()
-                history_cursor = await db.execute(
-                    "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
-                    (conversation_id,),
-                )
-                history_rows = await history_cursor.fetchall()
-                history_messages = [
-                    {"role": row["role"], "content": row["content"]}
-                    for row in history_rows
-                ]
+            history_messages, conversation_summary = await runtime.prepare_context(conversation_id)
+            plan = await runtime.create_plan(conversation_id, user_text)
+            await runtime.update_step(plan["id"], 1, "in_progress")
+            memory_instruction = await runtime.memory_instruction()
+            plan_instruction = (
+                "Task plan (work toward this goal; use MCP tools only through the existing approval flow): "
+                + json.dumps([{"step": step["step_number"], "title": step["title"],
+                               "description": step["description"]} for step in plan["steps"]])
+            )
+            system_instruction = "\n\n".join(
+                part for part in [memory_instruction, ("Prior conversation summary: \n" + conversation_summary) if conversation_summary else "", plan_instruction,
+                                  "Context policy: prioritize the latest user request and relevant recent history. "
+                                  "Do not claim a tool action succeeded unless its execution result confirms it."]
+                if part
+            )
+            await websocket.send_json({"type": "task_plan", "plan": plan})
 
             await websocket.send_json({
                 "type": "start",
@@ -166,18 +174,24 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
                     approval_notify=notify_approval,
                     approval_scope=connection_scope,
                 )
-                async for event in orchestrator.stream_turn(history_messages):
-                    event_type = event.get("type")
-                    if event_type == "token":
-                        content = event.get("content", "")
-                        full_response += content
-                        await websocket.send_json({
-                            "type": "chunk",
-                            "message_id": assistant_msg_id,
-                            "content": content,
-                        })
-                    elif event_type in {"tool_start", "tool_result"}:
-                        await websocket.send_json({**event, "message_id": assistant_msg_id})
+                turn_failed = False
+                async with asyncio.timeout(180):
+                    async for event in orchestrator.stream_turn(history_messages, system_instruction=system_instruction):
+                        event_type = event.get("type")
+                        if event_type == "token":
+                            content = event.get("content", "")
+                            full_response += content
+                            await websocket.send_json({
+                                "type": "chunk",
+                                "message_id": assistant_msg_id,
+                                "content": content,
+                            })
+                        elif event_type == "tool_result":
+                            if not event.get("success", False):
+                                turn_failed = True
+                            await websocket.send_json({**event, "message_id": assistant_msg_id})
+                        elif event_type == "tool_start":
+                            await websocket.send_json({**event, "message_id": assistant_msg_id})
 
                 async with aiosqlite.connect(settings.DB_PATH) as db:
                     await db.execute(
@@ -190,6 +204,15 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
                     )
                     await db.commit()
 
+                for step in plan["steps"]:
+                    await runtime.update_step(
+                        plan["id"], step["step_number"],
+                        "failed" if turn_failed else "completed",
+                        result="One or more tool executions failed." if turn_failed else "Task turn completed successfully.",
+                        error="A required tool execution did not succeed." if turn_failed else None,
+                    )
+                completed_plan = await runtime.get_plan(plan["id"])
+                await websocket.send_json({"type": "task_plan", "plan": completed_plan})
                 await websocket.send_json({
                     "type": "done",
                     "message_id": assistant_msg_id,
@@ -199,6 +222,12 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
                 raise
             except Exception as exc:
                 logger.exception("Agent turn failed for conversation %s", conversation_id)
+                try:
+                    await runtime.update_step(plan["id"], 1, "failed", error=str(exc)[:1000])
+                    failed_plan = await runtime.get_plan(plan["id"])
+                    await websocket.send_json({"type": "task_plan", "plan": failed_plan})
+                except Exception:
+                    logger.exception("Could not persist failed task plan")
                 error_payload = _friendly_agent_error(exc)
                 await websocket.send_json({
                     "type": "error",

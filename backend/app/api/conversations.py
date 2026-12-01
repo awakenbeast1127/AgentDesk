@@ -7,6 +7,7 @@ from ..db.models import ConversationCreate, ConversationResponse, MessageRespons
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
+
 @router.get("", response_model=List[ConversationResponse])
 async def list_conversations(db: aiosqlite.Connection = Depends(get_db)):
     cursor = await db.execute(
@@ -23,10 +24,11 @@ async def list_conversations(db: aiosqlite.Connection = Depends(get_db)):
         for row in rows
     ]
 
+
 @router.post("", response_model=ConversationResponse)
 async def create_conversation(
-    conv: ConversationCreate,
-    db: aiosqlite.Connection = Depends(get_db)
+        conv: ConversationCreate,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     conv_id = str(uuid.uuid4())
     await db.execute(
@@ -34,7 +36,7 @@ async def create_conversation(
         (conv_id, conv.title or "New Chat")
     )
     await db.commit()
-    
+
     cursor = await db.execute(
         "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
         (conv_id,)
@@ -48,10 +50,11 @@ async def create_conversation(
         messages=[]
     )
 
+
 @router.get("/{conversation_id}", response_model=ConversationResponse)
 async def get_conversation(
-    conversation_id: str,
-    db: aiosqlite.Connection = Depends(get_db)
+        conversation_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     cursor = await db.execute(
         "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
@@ -60,7 +63,7 @@ async def get_conversation(
     row = await cursor.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Conversation not found")
-        
+
     msg_cursor = await db.execute(
         "SELECT id, conversation_id, role, content, tool_calls_json, tool_call_id, created_at "
         "FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
@@ -79,7 +82,7 @@ async def get_conversation(
         )
         for m in msg_rows
     ]
-    
+
     return ConversationResponse(
         id=row["id"],
         title=row["title"],
@@ -88,10 +91,11 @@ async def get_conversation(
         messages=messages
     )
 
+
 @router.delete("/{conversation_id}")
 async def delete_conversation(
-    conversation_id: str,
-    db: aiosqlite.Connection = Depends(get_db)
+        conversation_id: str,
+        db: aiosqlite.Connection = Depends(get_db)
 ):
     await db.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
     await db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))

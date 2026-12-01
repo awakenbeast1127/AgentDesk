@@ -4,6 +4,7 @@ import {
   CheckCircle2, XCircle, Clock3, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import type { AgentToolEvent, Message } from '../../types';
+import type { TaskPlan } from '../../services/websocket';
 
 interface ChatAreaProps {
   messages: Message[];
@@ -13,6 +14,7 @@ interface ChatAreaProps {
   onOpenSettings: () => void;
   modelName: string;
   systemNotice?: string | null;
+  taskPlan?: TaskPlan | null;
 }
 
 const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
@@ -60,7 +62,7 @@ const ToolEventCard: React.FC<{ event: AgentToolEvent }> = ({ event }) => {
 };
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
-  messages, onSendMessage, isStreaming, hasGeminiKey, onOpenSettings, modelName, systemNotice,
+  messages, onSendMessage, isStreaming, hasGeminiKey, onOpenSettings, modelName, systemNotice, taskPlan,
 }) => {
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -107,6 +109,24 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
       <div className="flex-1 space-y-6 overflow-y-auto p-6">
         {systemNotice && <div className="mx-auto max-w-3xl rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">{systemNotice}</div>}
+        {taskPlan && (
+          <section className="mx-auto max-w-3xl rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div><div className="text-[10px] font-semibold uppercase tracking-[.16em] text-cyan-300">Active task plan</div>
+                <div className="mt-1 text-xs text-zinc-200">{taskPlan.goal}</div></div>
+              <span className="rounded-full bg-white/[0.06] px-2 py-1 text-[10px] text-zinc-400">{taskPlan.status}</span>
+            </div>
+            <ol className="space-y-2">
+              {taskPlan.steps.map(step => (
+                <li key={step.id} className="flex items-start gap-2 text-xs">
+                  <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] ${step.status === 'completed' ? 'bg-emerald-400/15 text-emerald-300' : step.status === 'failed' ? 'bg-red-400/15 text-red-300' : step.status === 'in_progress' ? 'bg-cyan-400/15 text-cyan-300' : 'bg-white/[0.06] text-zinc-500'}`}>{step.step_number}</span>
+                  <div className="min-w-0 flex-1"><div className="text-zinc-200">{step.title}</div><div className="mt-0.5 text-[11px] text-zinc-500">{step.description}</div></div>
+                  <span className="text-[10px] text-zinc-500">{step.status.replace('_', ' ')}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-lg select-none flex-col items-center justify-center text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 shadow-xl shadow-blue-500/20"><Sparkles className="h-6 w-6 text-white" /></div>
