@@ -1,6 +1,8 @@
 """M10 tests: intelligent routing, capability boundaries, context continuity, and cancellation."""
 from __future__ import annotations
 
+import asyncio
+import threading
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,6 +12,7 @@ from backend.app.agents.router import route_request
 from backend.app.agents.runtime import runtime
 from backend.app.config import settings
 from backend.app.main import app
+from backend.app.mcp.manager import mcp_manager
 from backend.app.mcp.models import MCPTool
 
 
@@ -43,12 +46,27 @@ class RecordingStreamingProvider:
             "tool_names": [d["name"] for d in tool_declarations],
             "system_instruction": system_instruction,
         })
-        if function_responses is None and tool_declarations:
+        latest_user = ""
+        for item in reversed(messages or []):
+            if item.get("role") == "user":
+                latest_user = str(item.get("content", "")).lower()
+                break
+        wants_tool = any(
+            kw in latest_user
+            for kw in ("calculate", "compute", "research", "execute", "cleanup", "tool")
+        )
+        if function_responses is None and tool_declarations and wants_tool:
+            calc_decl = next(
+                (d for d in tool_declarations if d["name"].endswith("_calculate")),
+                tool_declarations[0],
+            )
             return {
                 "text": "",
-                "function_calls": [{"name": tool_declarations[0]["name"], "args": {"expression": "2 + 2"}}],
+                "function_calls": [{"name": calc_decl["name"], "args": {"expression": "2 + 2"}}],
                 "state": ["tool-turn"],
             }
+        if not wants_tool:
+            return {"text": "Streamed answer.", "function_calls": [], "state": ["direct-turn"]}
         return {"text": "Specialist completed.", "function_calls": [], "state": ["done-turn"]}
 
 
@@ -185,6 +203,10 @@ def test_ws_routing_single_vs_multi_and_cancel_turn(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "db_path", db_file)
     monkeypatch.setattr(activity_repository, "db_path", db_file)
     monkeypatch.setattr("backend.app.llm.gemini_provider.GeminiProvider", RecordingStreamingProvider)
+    monkeypatch.setattr(
+        "backend.app.agents.orchestrator.GeminiProvider",
+        RecordingStreamingProvider,
+    )
 
     with TestClient(app) as client:
         conv_id = client.post("/api/conversations", json={"title": "M10 WS"}).json()["id"]
@@ -202,7 +224,7 @@ def test_ws_routing_single_vs_multi_and_cancel_turn(tmp_path, monkeypatch):
             assert not any(e["type"] == "agent_start" for e in events)
             assert any(e["type"] == "chunk" for e in events)
 
-            # 2. Multi-agent turn cancelled while awaiting tool approval
+            # 2. Turn cancelled while awaiting tool approval
             ws.send_json({"type": "user_message", "content": "Calculate 9 * 9"})
             saw_approval = False
             cancel_events = []
@@ -215,7 +237,154 @@ def test_ws_routing_single_vs_multi_and_cancel_turn(tmp_path, monkeypatch):
                 elif msg["type"] in {"done", "error"}:
                     break
             assert saw_approval
+            assert not any(e["type"] == "tool_result" for e in cancel_events)
             assert any(
-                e["type"] == "notice" and "cancelled" in e["message"].lower()
+                e["type"] == "notice" and "turn cancelled" in e["message"].lower()
                 for e in cancel_events
             )
+            assert not any(
+                e["type"] == "notice" and "no active turn" in e["message"].lower()
+                for e in cancel_events
+            )
+
+        activity = client.get(f"/api/activity?conversation_id={conv_id}").json()
+        assert activity["count"] == 1
+        assert activity["items"][0]["status"] == "cancelled"
+        assert activity["items"][0]["approval_decision"] == "cancelled"
+        assert activity["items"][0]["completed_at"] is not None
+
+
+def test_ws_cancel_during_active_mcp_execution(tmp_path, monkeypatch):
+    db_file = tmp_path / "m10_active_cancel.db"
+    monkeypatch.setattr(settings, "DB_PATH", db_file)
+    monkeypatch.setattr(runtime, "db_path", db_file)
+    monkeypatch.setattr(activity_repository, "db_path", db_file)
+    monkeypatch.setattr("backend.app.llm.gemini_provider.GeminiProvider", RecordingStreamingProvider)
+    monkeypatch.setattr(
+        "backend.app.agents.orchestrator.GeminiProvider",
+        RecordingStreamingProvider,
+    )
+
+    entered = threading.Event()
+    release = asyncio.Event()
+
+    async def slow_call_tool(server_id_or_name, tool_name, arguments=None, timeout=30.0):
+        entered.set()
+        await release.wait()
+        return {"server_id": server_id_or_name, "is_error": False, "text": "4"}
+
+    with TestClient(app) as client:
+        monkeypatch.setattr(mcp_manager, "call_tool", slow_call_tool)
+        conv_id = client.post("/api/conversations", json={"title": "M10 Active Cancel"}).json()["id"]
+        with client.websocket_connect(f"/ws/chat/{conv_id}") as ws:
+            ws.send_json({"type": "user_message", "content": "Calculate 2 + 2"})
+            events = []
+            while True:
+                msg = ws.receive_json()
+                events.append(msg)
+                if msg["type"] == "approval_required":
+                    ws.send_json({
+                        "type": "approval_response",
+                        "execution_id": msg["execution_id"],
+                        "decision": "approve",
+                    })
+                    assert entered.wait(timeout=5)
+                    ws.send_json({"type": "cancel_turn"})
+                elif msg["type"] in {"done", "error"}:
+                    break
+
+            assert any(
+                e["type"] == "notice" and "turn cancelled" in e["message"].lower()
+                for e in events
+            )
+            assert not any(
+                e["type"] == "notice" and "no active turn" in e["message"].lower()
+                for e in events
+            )
+
+        activity = client.get(f"/api/activity?conversation_id={conv_id}").json()
+        assert activity["count"] == 1
+        record = activity["items"][0]
+        assert record["status"] == "cancelled"
+        assert record["approval_decision"] == "approved"
+        assert record["completed_at"] is not None
+
+
+def test_ws_connection_approval_and_cancellation_isolation(tmp_path, monkeypatch):
+    db_file = tmp_path / "m10_isolation.db"
+    monkeypatch.setattr(settings, "DB_PATH", db_file)
+    monkeypatch.setattr(runtime, "db_path", db_file)
+    monkeypatch.setattr(activity_repository, "db_path", db_file)
+    monkeypatch.setattr("backend.app.llm.gemini_provider.GeminiProvider", RecordingStreamingProvider)
+    monkeypatch.setattr(
+        "backend.app.agents.orchestrator.GeminiProvider",
+        RecordingStreamingProvider,
+    )
+
+    with TestClient(app) as client:
+        conv1 = client.post("/api/conversations", json={"title": "Conn 1"}).json()["id"]
+        conv2 = client.post("/api/conversations", json={"title": "Conn 2"}).json()["id"]
+
+        with client.websocket_connect(f"/ws/chat/{conv1}") as ws1, client.websocket_connect(f"/ws/chat/{conv2}") as ws2:
+            ws1.send_json({"type": "user_message", "content": "Calculate 2 + 2"})
+            ws2.send_json({"type": "user_message", "content": "Calculate 2 + 2"})
+
+            exec1 = None
+            while exec1 is None:
+                msg = ws1.receive_json()
+                if msg["type"] == "approval_required":
+                    exec1 = msg["execution_id"]
+
+            exec2 = None
+            while exec2 is None:
+                msg = ws2.receive_json()
+                if msg["type"] == "approval_required":
+                    exec2 = msg["execution_id"]
+
+            # Connection 1 must NOT be allowed to resolve Connection 2's approval
+            ws1.send_json({
+                "type": "approval_response",
+                "execution_id": exec2,
+                "decision": "approve",
+            })
+            notice_msg = ws1.receive_json()
+            assert notice_msg["type"] == "notice"
+            assert "no longer active" in notice_msg["message"].lower()
+
+            # Cancelling Connection 1 must NOT affect Connection 2's pending execution
+            ws1.send_json({"type": "cancel_turn"})
+            ws1_events = []
+            while True:
+                msg = ws1.receive_json()
+                ws1_events.append(msg)
+                if msg["type"] in {"done", "error"}:
+                    break
+            assert any(
+                e["type"] == "notice" and "turn cancelled" in e["message"].lower()
+                for e in ws1_events
+            )
+
+            # Connection 2 can still approve and complete its own execution
+            ws2.send_json({
+                "type": "approval_response",
+                "execution_id": exec2,
+                "decision": "approve",
+            })
+            ws2_events = []
+            while True:
+                msg = ws2.receive_json()
+                ws2_events.append(msg)
+                if msg["type"] in {"done", "error"}:
+                    break
+            assert any(e["type"] == "tool_result" and e.get("success") is True for e in ws2_events)
+
+        act1 = client.get(f"/api/activity?conversation_id={conv1}").json()
+        act2 = client.get(f"/api/activity?conversation_id={conv2}").json()
+        assert act1["count"] == 1
+        assert act1["items"][0]["status"] == "cancelled"
+        assert act1["items"][0]["approval_decision"] == "cancelled"
+        assert act1["items"][0]["completed_at"] is not None
+        assert act2["count"] == 1
+        assert act2["items"][0]["status"] == "success"
+        assert act2["items"][0]["approval_decision"] == "approved"
+        assert act2["items"][0]["completed_at"] is not None

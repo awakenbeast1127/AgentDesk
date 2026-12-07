@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS tool_executions (
     tool_name TEXT NOT NULL,
     arguments_json TEXT,
     result_json TEXT,
-    status TEXT NOT NULL, -- 'pending_approval' | 'approved' | 'rejected' | 'running' | 'success' | 'error' | 'timed_out'
+    status TEXT NOT NULL, -- 'pending_approval' | 'approved' | 'rejected' | 'cancelled' | 'running' | 'success' | 'error' | 'timed_out'
     error_message TEXT,
     duration_ms INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

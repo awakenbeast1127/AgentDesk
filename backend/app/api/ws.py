@@ -297,25 +297,27 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
                 except json.JSONDecodeError:
                     await inbound.put({"type": "invalid"})
                     continue
+                if not isinstance(payload, dict):
+                    await inbound.put({"type": "invalid"})
+                    continue
 
                 msg_type = payload.get("type")
                 if msg_type == "approval_response":
                     execution_id = str(payload.get("execution_id") or "")
                     approved = payload.get("decision") == "approve"
-                    resolved = await approval_manager.resolve(execution_id, approved)
+                    resolved = await approval_manager.resolve(
+                        execution_id, approved, scope=connection_scope
+                    )
                     if not resolved:
                         await inbound.put({"type": "notice", "message": "That approval request is no longer active."})
                 elif msg_type == "cancel_turn":
-                    await approval_manager.cancel_scope(connection_scope)
                     await inbound.put({"type": "cancel_turn"})
                 else:
                     await inbound.put(payload)
         except WebSocketDisconnect:
-            await approval_manager.cancel_scope(connection_scope)
             await inbound.put({"type": "disconnect"})
         except Exception:
             logger.exception("WebSocket receive loop failed")
-            await approval_manager.cancel_scope(connection_scope)
             await inbound.put({"type": "disconnect"})
 
     receiver = asyncio.create_task(receive_loop())
@@ -334,11 +336,13 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
             if msg_type == "cancel_turn":
                 if active_turn_task is not None and not active_turn_task.done():
                     active_turn_task.cancel()
+                    await approval_manager.cancel_scope(connection_scope)
                     try:
                         await active_turn_task
                     except asyncio.CancelledError:
                         pass
                 else:
+                    await approval_manager.cancel_scope(connection_scope)
                     await send_event({"type": "notice", "message": "No active turn to cancel."})
                 continue
             if msg_type != "user_message":
@@ -359,9 +363,10 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected for conversation %s", conversation_id)
     finally:
-        await approval_manager.cancel_scope(connection_scope)
         if active_turn_task is not None and not active_turn_task.done():
             active_turn_task.cancel()
+        await approval_manager.cancel_scope(connection_scope)
+        if active_turn_task is not None:
             try:
                 await active_turn_task
             except (asyncio.CancelledError, Exception):

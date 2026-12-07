@@ -33,10 +33,13 @@ class FakeExecutor:
         conversation_id,
         approval_notify,
         approval_scope,
+        tool_filter = None,
         fail=False,
+
     ):
         self.calls = calls
         self.fail = fail
+        self.tool_filter = tool_filter
 
         self.configuration = {
             "provider": provider,

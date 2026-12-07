@@ -89,7 +89,16 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DB_PATH", db_file)
     monkeypatch.setattr(runtime, "db_path", db_file)
     monkeypatch.setattr(activity_repository, "db_path", db_file)
-    monkeypatch.setattr("backend.app.llm.gemini_provider.GeminiProvider", ScriptedGeminiProvider)
+    monkeypatch.setattr(
+        "backend.app.llm.gemini_provider.GeminiProvider",
+        ScriptedGeminiProvider,
+    )
+
+    monkeypatch.setattr(
+        "backend.app.agents.orchestrator.GeminiProvider",
+        ScriptedGeminiProvider,
+    )
+
     yield
 
 
@@ -145,6 +154,7 @@ def test_m8_ws_multi_agent_approve_executes_real_mcp_and_audits():
         assert all(row["server_id"] == "default-stdio-test" for row in activity["items"])
         assert all(row["status"] == "success" for row in activity["items"])
         assert all(row["approval_decision"] == "approved" for row in activity["items"])
+        assert all(row["completed_at"] is not None for row in activity["items"])
 
 
 def test_m8_ws_multi_agent_reject_blocks_mcp_dispatch_and_audits():
@@ -168,3 +178,42 @@ def test_m8_ws_multi_agent_reject_blocks_mcp_dispatch_and_audits():
         record = activity["items"][0]
         assert record["status"] == "rejected"
         assert record["approval_decision"] == "rejected"
+        assert record["completed_at"] is not None
+
+
+def test_m8_ws_multi_agent_cancel_during_approval_blocks_mcp_and_audits():
+    with TestClient(app) as client:
+        conv_id = client.post("/api/conversations", json={"title": "M8 Cancel Test"}).json()["id"]
+        events = []
+        with client.websocket_connect(f"/ws/chat/{conv_id}") as websocket:
+            websocket.send_json({
+                "type": "user_message",
+                "content": "Research and calculate 42 * 97 using the tool, then analyze it",
+            })
+            sent_cancel = False
+            while True:
+                msg = websocket.receive_json()
+                events.append(msg)
+                if msg["type"] == "approval_required" and not sent_cancel:
+                    sent_cancel = True
+                    websocket.send_json({"type": "cancel_turn"})
+                elif msg["type"] in {"done", "error"}:
+                    break
+
+        assert sent_cancel
+        assert not any(e["type"] == "tool_result" for e in events)
+        assert any(
+            e["type"] == "notice" and "turn cancelled" in e["message"].lower()
+            for e in events
+        )
+        assert not any(
+            e["type"] == "notice" and "no active turn" in e["message"].lower()
+            for e in events
+        )
+
+        activity = client.get(f"/api/activity?conversation_id={conv_id}").json()
+        assert activity["count"] == 1
+        record = activity["items"][0]
+        assert record["status"] == "cancelled"
+        assert record["approval_decision"] == "cancelled"
+        assert record["completed_at"] is not None

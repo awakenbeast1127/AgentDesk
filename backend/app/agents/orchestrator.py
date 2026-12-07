@@ -252,7 +252,12 @@ class AgentOrchestrator:
                                 notify=self.approval_notify,
                                 approval_scope=self.approval_scope,
                             )
-                            if result_payload.get("ok") or result_payload.get("rejected"):
+                            if (
+                                result_payload.get("ok")
+                                or result_payload.get("rejected")
+                                or result_payload.get("cancelled")
+                                or result_payload.get("expired")
+                            ):
                                 break
                             failure_text = str(result_payload.get("error", "")).lower()
                             transient = any(marker in failure_text for marker in (
